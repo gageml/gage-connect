@@ -21,12 +21,13 @@ directory or from any workspace.
 
 - `just work-start <topic>`.
 
-Edit files and run `cargo` and `jj` commands in `workspaces/<topic>`.
+Edit files and run `just` and `jj` commands in `workspaces/<topic>`.
 
 A workspace holds the tracked files only. An ignored file of the main
-directory, such as `.local.TODO.md`, is not in it. Every workspace builds into
-the `target` of the main directory, so two builds at the same time wait for
-each other.
+directory, such as `.local.TODO.md`, is not in it. A `just` recipe
+builds into the `target` of the main directory, so two builds at the same time
+wait for each other. A bare `cargo` command builds into a `target` of the
+workspace, so use `just build`, `just test`, `just run`, and `just check`.
 
 ## Submit
 
