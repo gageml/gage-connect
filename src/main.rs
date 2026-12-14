@@ -21,8 +21,7 @@ struct Cli {
 enum Command {
     /// Connect this machine to Gage
     ///
-    /// Signs in, shows session sources found on this machine, and asks
-    /// before it uploads sessions or installs a background service.
+    /// Says what setup does and asks before anything is changed.
     Init(cmd_init::InitArgs),
 }
 

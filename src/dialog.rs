@@ -1,7 +1,6 @@
 //! The dialog every interactive command runs in: an intro line, steps
 //! and prompts, and one outro line that states the outcome.
 
-use std::fmt::Display;
 use std::io::{self, ErrorKind, IsTerminal};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -171,62 +170,36 @@ extern "C" fn on_sigint(_: libc::c_int) {
     }
 }
 
-/// The confirmation before a write, with the question given; `yes`
-/// skips it. `initial` is the answer selected when the prompt opens.
-/// Declining cancels the dialog.
+/// The confirmation before anything is changed, with the question
+/// given; `yes` skips it. `initial` is the answer selected when the
+/// prompt opens. Declining cancels the dialog.
 pub fn confirm_prompt(yes: bool, prompt: &str, initial: bool) -> Result<(), DialogError> {
-    if !ask(yes, prompt, initial)? {
+    confirm_on(yes, prompt, initial, io::stdin().is_terminal())
+}
+
+/// `confirm_prompt` with the terminal check given: a prompt cannot be
+/// answered when stdin is not a terminal, and the failure names the
+/// flag that skips it.
+fn confirm_on(
+    yes: bool,
+    prompt: &str,
+    initial: bool,
+    interactive: bool,
+) -> Result<(), DialogError> {
+    if yes {
+        return Ok(());
+    }
+    if !interactive {
+        return Err(DialogError::Failed(NOT_A_TERMINAL.to_string()));
+    }
+    if !cli::confirm(prompt).initial_value(initial).interact()? {
         return Err(DialogError::Canceled);
     }
     Ok(())
 }
 
-/// A question whose answer selects a path: declining continues the
-/// dialog without the step asked about. `yes` answers it without a
-/// prompt.
-pub fn ask(yes: bool, prompt: &str, initial: bool) -> Result<bool, DialogError> {
-    ask_on(yes, prompt, initial, io::stdin().is_terminal())
-}
-
-/// `ask` with the terminal check given: a prompt cannot be answered
-/// when stdin is not a terminal, and the failure names the flag that
-/// skips it.
-fn ask_on(yes: bool, prompt: &str, initial: bool, interactive: bool) -> Result<bool, DialogError> {
-    if yes {
-        return Ok(true);
-    }
-    if !interactive {
-        return Err(DialogError::Failed(NOT_A_TERMINAL.to_string()));
-    }
-    Ok(cli::confirm(prompt).initial_value(initial).interact()?)
-}
-
-/// The failure of a prompt opened without a terminal.
+/// The failure of a confirmation prompt opened without a terminal.
 pub const NOT_A_TERMINAL: &str = "stdin is not a terminal; pass --yes";
-
-/// A step naming a set of objects: `label` on the first line, then
-/// one dimmed line per object, so a confirmation that follows refers
-/// to a visible list.
-pub fn step_list(label: &str, lines: impl IntoIterator<Item = String>) -> io::Result<()> {
-    cli::log::step(step_text(
-        label,
-        lines.into_iter().map(|line| style(line).dim().to_string()),
-    ))
-}
-
-fn step_text(label: &str, lines: impl IntoIterator<Item = String>) -> String {
-    let mut text = label.to_string();
-    for line in lines {
-        text.push('\n');
-        text.push_str(&line);
-    }
-    text
-}
-
-/// A step with one dimmed value line.
-pub fn step_value(label: &str, value: impl Display) -> io::Result<()> {
-    step_list(label, [value.to_string()])
-}
 
 /// Wrap long text for dialog log lines. Width is capped at 79 columns
 /// regardless of terminal width, subject to a 40-column floor and the
@@ -240,27 +213,18 @@ pub fn wrap_text(term: &Term, text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use console::strip_ansi_codes;
-
     use super::*;
 
     #[test]
-    fn yes_answers_without_a_terminal() {
-        assert!(matches!(ask_on(true, "Continue?", false, false), Ok(true)));
+    fn yes_skips_the_confirmation_without_a_terminal() {
         assert!(matches!(confirm_prompt(true, "Continue?", false), Ok(())));
     }
 
     #[test]
-    fn a_prompt_without_a_terminal_fails_naming_the_flag() {
-        match ask_on(false, "Continue?", true, false) {
+    fn a_confirmation_without_a_terminal_fails_naming_the_flag() {
+        match confirm_on(false, "Continue?", true, false) {
             Err(DialogError::Failed(msg)) => assert_eq!(msg, NOT_A_TERMINAL),
             _ => panic!("expected the not-a-terminal failure"),
         }
-    }
-
-    #[test]
-    fn a_step_puts_each_line_under_its_label() {
-        let text = step_text("Sources", ["one".to_string(), "two".to_string()]);
-        assert_eq!(strip_ansi_codes(&text), "Sources\none\ntwo");
     }
 }
