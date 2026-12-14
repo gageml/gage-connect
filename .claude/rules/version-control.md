@@ -8,26 +8,42 @@ The user's request for a change is the user's approval of every step below
 through "Submit". The user reviews and merges the pull request on GitHub.
 Never merge a pull request. Never push to `main`.
 
+Each change is made in its own jj workspace, so that sessions working at the
+same time do not share files or commits. The main directory is the repository
+directory that holds `.git`. Do not edit files in the main directory.
+
 ## Start
 
-- `jj git fetch`, then `jj new main`.
+From the main directory:
+
+- `jj git fetch`.
+- `jj workspace add ../<repository>-<topic> --name <topic> -r main`.
+
+Edit files and run `cargo` and `jj` commands in the workspace directory.
 
 ## Submit
 
-- Run the check commands in `CLAUDE.md`. They must pass before each push.
+- Run the check commands in `CLAUDE.md` in the workspace. They must pass
+  before each push.
 - `jj commit -m "<message>"`, then `jj bookmark create <topic> -r @-`.
 - `jj git push --bookmark <topic>`.
+- Run `gh` commands from the main directory, because a workspace has no
+  `.git` directory.
 - `gh pr create --base main --head <topic>`.
 - `gh pr checks <number> --watch`, then report the result and the pull request
   URL.
 
 ## Revise an open pull request
 
-- Commit on top of the topic bookmark.
+- Commit on top of the topic bookmark in the workspace.
 - `jj bookmark move <topic> --to @-`, then `jj git push --bookmark <topic>`.
 
 ## After the user merges
 
-- `jj git fetch`, then `jj new main`.
-- The fetch abandons the local commits of the merged branch and deletes its
-  bookmark. That is expected, because `main` holds the squashed commit.
+From the main directory:
+
+- `jj git fetch`. The fetch abandons the local commits of the merged branch
+  and deletes its bookmark. That is expected, because `main` holds the
+  squashed commit.
+- `jj workspace forget <topic>`, then delete the workspace directory.
+- `jj new main`, so that the main directory holds the current rules.
