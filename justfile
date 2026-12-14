@@ -16,10 +16,6 @@ help:
 build:
     cargo build --locked
 
-# Run gage-connect with the given arguments
-run *args:
-    @cargo run --quiet --locked -- "$@"
-
 # Run tests
 test:
     cargo test --locked
