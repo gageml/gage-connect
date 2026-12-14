@@ -13,42 +13,42 @@ sessions working at the same time do not share files or commits. The main
 directory is the repository directory that holds `.git`. Do not edit files in
 the main directory. `.gitignore` must ignore `/workspaces`.
 
+The steps are `work-` recipes in the `justfile`. A recipe takes the topic,
+which names both the bookmark and the workspace, and it runs from the main
+directory or from any workspace.
+
 ## Start
 
-From the main directory:
-
-- `jj git fetch`.
-- `mkdir -p workspaces`, then
-  `jj workspace add workspaces/<topic> --name <topic> -r main`.
+- `just work-start <topic>`.
 
 Edit files and run `cargo` and `jj` commands in `workspaces/<topic>`.
 
+A workspace holds the tracked files only. An ignored file of the main
+directory, such as `.local.TODO.md`, is not in it. Every workspace builds into
+the `target` of the main directory, so two builds at the same time wait for
+each other.
+
 ## Submit
 
-- Run the check commands in `CLAUDE.md` in the workspace. They must pass
-  before each push.
-- `jj commit -m "<message>"`, then `jj bookmark create <topic> -r @-`.
-- `jj git push --bookmark <topic>`.
-- Run `gh` commands from the main directory, because a workspace has no
-  `.git` directory.
-- `gh pr create --base main --head <topic>`.
-- `gh pr checks <number> --watch`, then report the result and the pull request
-  URL.
+- `jj commit -m "<message>"` in the workspace.
+- `just work-push <topic>`. It runs `just check` and refuses to push when the
+  check fails or the workspace has uncommitted changes.
+- `just work-pr <topic>`, with `--title` and `--body` when the commit message
+  is not the pull request text. It waits for the checks.
+- Report the result and the pull request URL.
 
 ## Revise an open pull request
 
 - The user comments on the pull request on GitHub and then asks for the
-  comments to be addressed. Read them with `gh pr view <number> --comments`
-  and `gh api repos/{owner}/{repo}/pulls/<number>/comments`.
-- Commit on top of the topic bookmark in the workspace.
-- `jj bookmark move <topic> --to @-`, then `jj git push --bookmark <topic>`.
+  comments to be addressed. Read them with `just work-comments <number>`.
+- `jj commit -m "<message>"` in the workspace.
+- `just work-push <topic>`, then `just work-checks <topic>`.
 
 ## After the user merges
 
-From the main directory:
+- `just work-finish <topic>`. It refuses when no pull request with that head
+  is merged.
+- The fetch abandons the local commits of the merged branch and deletes its
+  bookmark. That is expected, because `main` holds the squashed commit.
 
-- `jj git fetch`. The fetch abandons the local commits of the merged branch
-  and deletes its bookmark. That is expected, because `main` holds the
-  squashed commit.
-- `jj workspace forget <topic>`, then delete `workspaces/<topic>`.
-- `jj new main`, so that the main directory holds the current rules.
+`just work-list` shows the workspaces and the open pull requests.

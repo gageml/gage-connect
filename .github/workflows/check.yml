@@ -35,11 +35,11 @@ jobs:
       - name: Cache
         uses: Swatinem/rust-cache@v2
 
-      - name: Clippy
-        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Just
+        uses: taiki-e/install-action@v2
+        with:
+          tool: just
 
-      - name: Format
-        run: cargo fmt --check
-
-      - name: Test
-        run: cargo test --locked
+      - name: Check
+        # The same recipe a local run uses
+        run: just check

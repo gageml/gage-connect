@@ -5,10 +5,8 @@ sessions.
 
 ## Check
 
-These commands must pass before each push. CI runs the same commands.
+`just check` must pass before each push. It runs clippy, the format check, and
+the tests. CI runs the same recipe.
 
-```
-cargo clippy --locked --all-targets -- -D warnings
-cargo fmt --check
-cargo test --locked
-```
+`just` lists every recipe. A recipe that starts with `work-` is a step of the
+version control workflow.
