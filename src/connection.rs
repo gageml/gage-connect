@@ -1,0 +1,73 @@
+//! The record of this computer's connection to Gage.
+
+use std::env;
+use std::fs;
+use std::io::{self, ErrorKind};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+/// Who this computer is connected to Gage as.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+pub struct Connection {
+    /// The GitHub login name GitHub gave for the user.
+    pub login: String,
+}
+
+impl Connection {
+    /// The connection recorded at `path`, or `None` when this computer
+    /// is not connected.
+    pub fn load(path: &Path) -> io::Result<Option<Self>> {
+        match fs::read_to_string(path) {
+            Ok(text) => Ok(Some(serde_json::from_str(&text)?)),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn save(&self, path: &Path) -> io::Result<()> {
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        fs::write(path, serde_json::to_string_pretty(self)?)
+    }
+}
+
+/// Where the connection is recorded: `<gage_home>/connect/connection.json`.
+pub fn path() -> PathBuf {
+    gage_home().join("connect").join("connection.json")
+}
+
+/// The Gage home directory: `GAGE_HOME` when set, otherwise
+/// `$HOME/.gage`.
+fn gage_home() -> PathBuf {
+    if let Some(home) = env::var_os("GAGE_HOME") {
+        PathBuf::from(home)
+    } else {
+        let home = env::var_os("HOME").expect("HOME should be set");
+        PathBuf::from(home).join(".gage")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_saved_connection_loads_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("connect").join("connection.json");
+        let connection = Connection {
+            login: "octocat".to_string(),
+        };
+        connection.save(&path).unwrap();
+        assert_eq!(Connection::load(&path).unwrap(), Some(connection));
+    }
+
+    #[test]
+    fn no_record_means_not_connected() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("connection.json");
+        assert_eq!(Connection::load(&path).unwrap(), None);
+    }
+}

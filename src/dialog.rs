@@ -77,6 +77,12 @@ impl From<io::Error> for DialogError {
     }
 }
 
+impl From<anyhow::Error> for DialogError {
+    fn from(e: anyhow::Error) -> Self {
+        DialogError::Other(e)
+    }
+}
+
 pub fn install_theme() {
     cli::set_theme(GageTheme);
 }
@@ -156,8 +162,15 @@ impl Drop for SigintGuard {
 /// Set by the first Ctrl+C a dialog receives.
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
+/// True once Ctrl+C was pressed during the dialog. A loop that waits
+/// checks this between steps and stops.
+pub fn interrupted() -> bool {
+    INTERRUPTED.load(Ordering::Relaxed)
+}
+
 /// The dialog's SIGINT handler. The first Ctrl+C records the request
-/// and returns, so a prompt can surface `ErrorKind::Interrupted`. A
+/// and returns, so a prompt can surface `ErrorKind::Interrupted` and a
+/// loop can stop. A
 /// second Ctrl+C restores the default disposition and re-raises,
 /// which terminates the process.
 extern "C" fn on_sigint(_: libc::c_int) {

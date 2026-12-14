@@ -5,8 +5,11 @@ use clap::{Parser, Subcommand};
 use crate::error::CliError;
 
 mod cmd_init;
+mod cmd_status;
+mod connection;
 mod dialog;
 mod error;
+mod github;
 mod style;
 
 /// Connect coding agent sessions on this machine to Gage
@@ -21,8 +24,12 @@ struct Cli {
 enum Command {
     /// Connect this machine to Gage
     ///
-    /// Says what setup does and asks before anything is changed.
+    /// Asks before anything is changed, then shows a code to approve on
+    /// GitHub, which says who you are.
     Init(cmd_init::InitArgs),
+
+    /// Show connection to Gage
+    Status,
 }
 
 fn main() -> ExitCode {
@@ -31,6 +38,7 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let result = match cli.command {
         Command::Init(args) => cmd_init::run(args),
+        Command::Status => cmd_status::run(),
     };
     exit_code(result)
 }
