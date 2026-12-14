@@ -65,7 +65,12 @@ work-pr topic *args: (_topic topic)
     cd "{{ main }}"
     topic=$1
     shift
-    if [ $# -eq 0 ]; then set -- --fill; fi
+    if [ $# -eq 0 ]; then
+        # gh cannot read the commit of a bookmark that git has no branch
+        # for, so the text comes from jj
+        description=$(jj log -r "$topic" --no-graph -T description)
+        set -- --title "$(head -n 1 <<<"$description")" --body "$(tail -n +3 <<<"$description")"
+    fi
     gh pr create --base main --head "$topic" "$@"
     just work-checks "$topic"
 
