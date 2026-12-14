@@ -72,7 +72,8 @@ work-pr topic *args: (_topic topic)
         set -- --title "$(head -n 1 <<<"$description")" --body "$(tail -n +3 <<<"$description")"
     fi
     gh pr create --base main --head "$topic" "$@"
-    just work-checks "$topic"
+    # The main directory can hold an older justfile than this one
+    "{{ just_executable() }}" --justfile "{{ justfile() }}" work-checks "$topic"
 
 # Wait for the checks of the topic's pull request and print its URL
 work-checks topic: (_topic topic)
