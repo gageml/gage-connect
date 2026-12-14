@@ -82,7 +82,7 @@ work-checks topic: (_topic topic)
     cd "{{ main }}"
     # A run takes a few seconds to appear after a push
     for _ in $(seq 30); do
-        if [ -n "$(gh pr view "$1" --json statusCheckRollup --jq '.statusCheckRollup[]')" ]; then break; fi
+        if ! gh pr checks "$1" 2>&1 | grep -q "no checks reported"; then break; fi
         sleep 5
     done
     gh pr checks "$1" --watch --interval 10
