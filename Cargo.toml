@@ -1,0 +1,25 @@
+[package]
+name = "gage-connect"
+version = "0.1.0"
+edition = "2024"
+description = "Thin client for Gage"
+license = "Apache-2.0"
+repository = "https://github.com/gageml/gage-connect"
+
+[[bin]]
+name = "gage-connect"
+path = "src/main.rs"
+
+[lints.clippy]
+let_underscore_must_use = "warn"
+map_err_ignore = "warn"
+unused_result_ok = "warn"
+indexing_slicing = "warn"
+
+# The distributed binary.
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"
