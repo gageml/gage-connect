@@ -5,6 +5,7 @@
 .jj
 .local.*
 CLAUDE.local.md
+/workspaces
 
 # Rust
 target
