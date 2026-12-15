@@ -28,16 +28,32 @@ codegen-units = 1
 strip = true
 panic = "abort"
 
+# SQLite is C, and slow when built without optimization.
+[profile.dev.package.libsqlite3-sys]
+opt-level = 3
+
 [dependencies]
 anyhow = "1.0.105"
-clap = { version = "4", features = ["derive", "wrap_help"] }
+chrono = "0.4"
+clap = { version = "4", features = ["derive", "env", "wrap_help"] }
 cliclack = "0.5.8"
 console = "0.16.8"
+gethostname = "1"
+indicatif = "0.18.6"
 libc = "0.2.191"
+# gage-server uses the library target of this crate and has its own
+# rusqlite. Cargo allows one version of the SQLite it links, so the two
+# must agree.
+rusqlite = { version = "0.44", features = ["bundled"] }
+rustyline = "17"
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.157"
+serde_json = { version = "1.0.157", features = ["raw_value"] }
 textwrap = "0.16.4"
-ureq = "3.6.0"
+toml = "1"
+toml_edit = "0.25.21"
+ureq = { version = "3.6.0", features = ["json"] }
+uuid = "1"
 
 [dev-dependencies]
 tempfile = "3.27.0"
+tiny_http = "0.12"

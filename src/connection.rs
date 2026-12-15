@@ -57,7 +57,7 @@ pub fn path() -> PathBuf {
 
 /// The Gage home directory: `GAGE_HOME` when set, otherwise
 /// `$HOME/.gage`.
-fn gage_home() -> PathBuf {
+pub fn gage_home() -> PathBuf {
     if let Some(home) = env::var_os("GAGE_HOME") {
         PathBuf::from(home)
     } else {

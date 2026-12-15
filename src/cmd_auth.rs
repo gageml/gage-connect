@@ -1,86 +1,162 @@
-//! The `auth` commands: who this computer is connected to Gage as.
+//! The `auth` commands: who this computer is logged in to Gage as.
 //!
-//! The user proves who they are on GitHub. The program shows a code,
-//! the user approves it on a GitHub page in any browser, and GitHub
-//! then gives the user's login name.
+//! The user proves who they are on GitHub. The program shows a code, the
+//! user approves it on a GitHub page in any browser, and GitHub then gives
+//! a token. The Gage server takes the token and gives a secret of its own,
+//! which is what this computer keeps.
 
 use std::thread;
 use std::time::{Duration, Instant};
 
-use anyhow::Context;
+use anyhow::{Context, anyhow};
 use clap::Subcommand;
 use cliclack as cli;
 use console::style;
-
-use crate::dialog::{self, DialogError, DialogResult};
-use crate::error::CliError;
 use gage_connect::connection::{self, Connection};
 use gage_connect::github::{self, Approval, DeviceCode};
 
+use crate::client::{Client, not_logged_in};
+use crate::credential::{self, Credential};
+use crate::dialog::{self, DialogError, DialogResult};
+use crate::error::CliError;
+
 #[derive(Subcommand)]
 pub enum AuthCommand {
-    /// Connect as a GitHub user
+    /// Log in as a GitHub user
     ///
-    /// Shows a code to approve on GitHub, which says who you are.
+    /// Shows a code to approve on GitHub, which says who you are. Does
+    /// nothing when this computer is already logged in. Later commands use
+    /// the server that this logged in to.
     Login,
 
-    /// Disconnect this computer
+    /// Log out this computer
     Logout,
 
-    /// Show connected user
+    /// Ask the server who this computer is logged in as
     Status,
 }
 
-pub fn run(command: AuthCommand) -> Result<(), CliError> {
+pub fn run(command: &AuthCommand, client: &Client) -> Result<(), CliError> {
     match command {
-        AuthCommand::Login => dialog::run("Connect to Gage", login_dialog),
+        AuthCommand::Login => dialog::run("Log in to Gage", || login_dialog(client)),
         AuthCommand::Logout => logout(),
-        AuthCommand::Status => status(),
+        AuthCommand::Status => status(client),
     }
 }
 
-fn login_dialog() -> Result<DialogResult, DialogError> {
+fn login_dialog(client: &Client) -> Result<DialogResult, DialogError> {
+    let login = ensure_login(client)?;
     let path = connection::path();
-    let login = approved_login()?;
-    let connection = match Connection::load(&path).context("reading the connection record")? {
-        Some(connection) => Connection {
-            login: login.clone(),
-            ..connection
-        },
-        None => Connection {
-            login: login.clone(),
-            server: None,
-            claude_code: false,
-        },
-    };
-    connection.save(&path).context("recording the connection")?;
-    Ok(format!("Connected as {login}").into())
+    let earlier = Connection::load(&path).context("reading the connection record")?;
+    Connection {
+        login: login.clone(),
+        server: Some(client.server().to_string()),
+        claude_code: earlier.is_some_and(|c| c.claude_code),
+    }
+    .save(&path)
+    .context("recording the connection")?;
+    Ok(format!("Logged in to {} as {login}", client.server()).into())
 }
 
 fn logout() -> Result<(), CliError> {
-    if Connection::remove(&connection::path()).context("removing the connection record")? {
-        println!("Disconnected");
-    } else {
-        println!("{NOT_CONNECTED}");
+    let credential = load()?;
+    if let Some(credential) = &credential {
+        revoke(credential);
+        Credential::remove(&credential::path()).context("removing the credential")?;
+    }
+    Connection::remove(&connection::path()).context("removing the connection record")?;
+    match credential {
+        Some(credential) => println!("Logged out of {}", credential.server),
+        None => println!("Not logged in"),
     }
     Ok(())
 }
 
-fn status() -> Result<(), CliError> {
-    let connection =
-        Connection::load(&connection::path()).context("reading the connection record")?;
-    match connection {
-        Some(connection) => println!("Connected as {}", connection.login),
-        None => println!("{NOT_CONNECTED}"),
+fn status(client: &Client) -> Result<(), CliError> {
+    let server = client.server();
+    match logged_in_as(client)? {
+        Some(login) => {
+            println!("Logged in to {server} as {login}");
+            return Ok(());
+        }
+        None if load_for(client)?.is_none() => println!("Not logged in to {server}"),
+        None => {
+            println!("Login to {server} is no longer valid. Run: gage-connect auth login");
+        }
     }
-    Ok(())
+    Err(CliError::exit(1))
 }
 
-const NOT_CONNECTED: &str = "Not connected";
+/// The login of the user, who is asked to approve it on GitHub when this
+/// computer is not logged in to the server.
+pub fn ensure_login(client: &Client) -> Result<String, DialogError> {
+    // Asked even with no secret, so that a server that is down is found
+    // before the user goes to GitHub.
+    match logged_in_as(client)? {
+        Some(login) => Ok(login),
+        None => login_through_github(client),
+    }
+}
 
-/// Show a code for the user to approve on GitHub, wait for the
-/// approval, and return the login name of the user who gave it.
-pub fn approved_login() -> Result<String, DialogError> {
+/// Have the user approve on GitHub, log in with the token that gives, and
+/// keep the server's secret in place of any earlier one. Returns the user's
+/// login.
+fn login_through_github(client: &Client) -> Result<String, DialogError> {
+    let token = approved_token()?;
+    let Some(logged_in) = client.login(&token)? else {
+        return Err(DialogError::Failed(format!(
+            "{} refused the login",
+            client.server()
+        )));
+    };
+    let earlier = load()?;
+    Credential {
+        server: client.server().to_string(),
+        secret: logged_in.secret,
+    }
+    .save(&credential::path())
+    .context("keeping the credential")?;
+    if let Some(earlier) = earlier {
+        revoke(&earlier);
+    }
+    Ok(logged_in.login)
+}
+
+/// Have the server that issued `credential` forget it. A failure is only
+/// reported, because this computer gives the secret up either way.
+fn revoke(credential: &Credential) {
+    if let Err(e) = Client::new(&credential.server).logout(&credential.secret) {
+        eprintln!(
+            "{} may still accept this computer's old secret: {e:#}",
+            credential.server
+        );
+    }
+}
+
+/// The credential this computer has, for whichever server.
+pub fn load() -> anyhow::Result<Option<Credential>> {
+    Credential::load(&credential::path()).context("reading the credential")
+}
+
+/// The credential that `client`'s server issued, if there is one.
+fn load_for(client: &Client) -> anyhow::Result<Option<Credential>> {
+    Ok(load()?.filter(|credential| credential.server == client.server()))
+}
+
+/// The credential for `client`'s server, or an error that says to log in.
+pub fn credential(client: &Client) -> anyhow::Result<Credential> {
+    load_for(client)?.ok_or_else(|| anyhow!(not_logged_in(client.server())))
+}
+
+/// Ask the server who this computer is logged in as. `None` is nobody.
+pub fn logged_in_as(client: &Client) -> anyhow::Result<Option<String>> {
+    let credential = load_for(client)?;
+    client.status(credential.as_ref().map(|c| c.secret.as_str()))
+}
+
+/// Show a code for the user to approve on GitHub, wait for the approval,
+/// and return the token it gives.
+fn approved_token() -> Result<String, DialogError> {
     let code = github::request_device_code().context("asking GitHub for a code")?;
     cli::log::step(format!(
         "Open {} and enter {}",
@@ -91,8 +167,7 @@ pub fn approved_login() -> Result<String, DialogError> {
     spinner.start("Waiting...");
     let approval = wait_for_approval(&code);
     spinner.clear();
-    let token = approval?;
-    Ok(github::login(&token).context("asking GitHub who approved")?)
+    approval
 }
 
 /// Ask GitHub about the code at the interval GitHub named until the
@@ -135,5 +210,5 @@ const PAUSE_SLICE: Duration = Duration::from_millis(100);
 /// questions are coming too fast.
 const SLOW_DOWN: Duration = Duration::from_secs(5);
 
-const DENIED: &str = "The connection was not approved";
+const DENIED: &str = "The login was not approved";
 const EXPIRED: &str = "The code expired. Run the command again.";
