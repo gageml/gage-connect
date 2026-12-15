@@ -13,10 +13,10 @@ use console::Term;
 
 use crate::claude;
 use crate::cmd_auth;
-use crate::connection::{self, Connection};
 use crate::dialog::{self, DialogError, DialogResult};
 use crate::error::CliError;
 use crate::server;
+use gage_connect::connection::{self, Connection};
 
 #[derive(Args)]
 pub struct InitArgs {

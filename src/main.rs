@@ -8,10 +8,8 @@ mod claude;
 mod cmd_auth;
 mod cmd_init;
 mod cmd_status;
-mod connection;
 mod dialog;
 mod error;
-mod github;
 mod server;
 mod style;
 

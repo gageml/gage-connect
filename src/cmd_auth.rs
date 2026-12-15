@@ -4,8 +4,6 @@
 //! the user approves it on a GitHub page in any browser, and GitHub
 //! then gives the user's login name.
 
-use std::fs;
-use std::io::ErrorKind;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -14,10 +12,10 @@ use clap::Subcommand;
 use cliclack as cli;
 use console::style;
 
-use crate::connection::{self, Connection};
 use crate::dialog::{self, DialogError, DialogResult};
 use crate::error::CliError;
-use crate::github::{self, Approval, DeviceCode};
+use gage_connect::connection::{self, Connection};
+use gage_connect::github::{self, Approval, DeviceCode};
 
 #[derive(Subcommand)]
 pub enum AuthCommand {
@@ -60,10 +58,10 @@ fn login_dialog() -> Result<DialogResult, DialogError> {
 }
 
 fn logout() -> Result<(), CliError> {
-    match fs::remove_file(connection::path()) {
-        Ok(()) => println!("Disconnected"),
-        Err(e) if e.kind() == ErrorKind::NotFound => println!("{NOT_CONNECTED}"),
-        Err(e) => return Err(anyhow::Error::new(e).context("removing the connection record"))?,
+    if Connection::remove(&connection::path()).context("removing the connection record")? {
+        println!("Disconnected");
+    } else {
+        println!("{NOT_CONNECTED}");
     }
     Ok(())
 }

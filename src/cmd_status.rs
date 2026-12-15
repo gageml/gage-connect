@@ -2,8 +2,8 @@
 
 use anyhow::Context;
 
-use crate::connection::{self, Connection};
 use crate::error::CliError;
+use gage_connect::connection::{self, Connection};
 
 pub fn run() -> Result<(), CliError> {
     let connection =
