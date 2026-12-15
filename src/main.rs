@@ -4,10 +4,13 @@ use clap::{Parser, Subcommand};
 
 use crate::error::CliError;
 
+mod claude;
+mod cmd_auth;
 mod cmd_init;
 mod cmd_status;
 mod dialog;
 mod error;
+mod server;
 mod style;
 
 /// Connect coding agent sessions on this machine to Gage
@@ -20,14 +23,21 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Connect this machine to Gage
+    /// Set up Gage on this computer
     ///
-    /// Asks before anything is changed, then shows a code to approve on
-    /// GitHub, which says who you are.
+    /// First run asks before anything is changed, then shows a code to
+    /// approve on GitHub, which says who you are. A later run brings
+    /// setup up to date without questions.
     Init(cmd_init::InitArgs),
 
     /// Show connection to Gage
     Status,
+
+    /// Manage identity
+    Auth {
+        #[command(subcommand)]
+        command: cmd_auth::AuthCommand,
+    },
 }
 
 fn main() -> ExitCode {
@@ -37,6 +47,7 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Command::Init(args) => cmd_init::run(args),
         Command::Status => cmd_status::run(),
+        Command::Auth { command } => cmd_auth::run(command),
     };
     exit_code(result)
 }
