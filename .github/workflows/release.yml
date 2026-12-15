@@ -1,0 +1,168 @@
+# Build gage-connect for each target and publish a GitHub release.
+#
+# To release: merge a pull request that changes the version in Cargo.toml
+# and Cargo.lock, then push a tag named v<version> for the merged commit.
+# The release is published only when every build succeeds.
+#
+# A manual run, or a pull request that changes this file, builds every
+# target and publishes nothing.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BIN: gage-connect
+
+defaults:
+  run:
+    # Windows runners default to PowerShell; the steps are bash
+    shell: bash
+
+jobs:
+  version:
+    name: version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Version
+        id: version
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          if [ -z "$version" ]; then
+            echo "::error::Could not read the version from Cargo.toml"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Tag matches version
+        if: github.event_name == 'push'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if [ "$GITHUB_REF_NAME" != "v$VERSION" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $VERSION in Cargo.toml"
+            exit 1
+          fi
+
+  build:
+    name: build (${{ matrix.target }})
+    needs: version
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest Ubuntu runner, so the binary runs with older
+          # versions of glibc
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-22.04
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-22.04-arm
+          - target: aarch64-apple-darwin
+            runner: macos-15
+          - target: x86_64-apple-darwin
+            runner: macos-15-intel
+          - target: x86_64-pc-windows-msvc
+            runner: windows-2025
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Rust
+        # With no arguments, installs the toolchain rust-toolchain.toml names
+        run: |
+          rustup toolchain install
+          rustup target add "$TARGET"
+
+      - name: Test
+        run: cargo test --locked --target "$TARGET"
+
+      - name: Build
+        run: cargo build --release --locked --target "$TARGET" --bin "$BIN"
+
+      - name: Run
+        run: |
+          reported="$("target/$TARGET/release/$BIN" --version | tr -d '\r')"
+          echo "$reported"
+          [ "$reported" = "$BIN $VERSION" ]
+
+      - name: Package
+        run: |
+          name="$BIN-$VERSION-$TARGET"
+          mkdir -p "dist/$name"
+          cp LICENSE.txt README.md "dist/$name/"
+          cd dist
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp "../target/$TARGET/release/$BIN.exe" "$name/"
+            7z a "$name.zip" "$name"
+          else
+            cp "../target/$TARGET/release/$BIN" "$name/"
+            tar -czf "$name.tar.gz" "$name"
+          fi
+
+      - name: Artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.BIN }}-${{ env.VERSION }}-${{ matrix.target }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+          if-no-files-found: error
+
+  release:
+    name: release
+    if: github.event_name == 'push'
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Artifacts
+        uses: actions/download-artifact@v7
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum * > SHA256SUMS
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          # A semver prerelease carries a suffix (e.g. 0.2.0-rc.1)
+          prerelease=()
+          case "$VERSION" in
+            *-*) prerelease=(--prerelease) ;;
+          esac
+          gh release create "$GITHUB_REF_NAME" \
+            --verify-tag \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes \
+            "${prerelease[@]}" \
+            dist/*

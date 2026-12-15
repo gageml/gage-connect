@@ -56,13 +56,13 @@ pub fn path() -> PathBuf {
 }
 
 /// The Gage home directory: `GAGE_HOME` when set, otherwise
-/// `$HOME/.gage`.
+/// `.gage` in the user's home directory.
 pub fn gage_home() -> PathBuf {
     if let Some(home) = env::var_os("GAGE_HOME") {
         PathBuf::from(home)
     } else {
-        let home = env::var_os("HOME").expect("HOME should be set");
-        PathBuf::from(home).join(".gage")
+        let home = env::home_dir().expect("the user should have a home directory");
+        home.join(".gage")
     }
 }
 
