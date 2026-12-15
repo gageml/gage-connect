@@ -12,6 +12,13 @@ use serde::{Deserialize, Serialize};
 pub struct Connection {
     /// The GitHub login name GitHub gave for the user.
     pub login: String,
+    /// The base URL of the Gage server this computer is connected to.
+    /// A record written before the server was recorded has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
+    /// Whether the server was added to Claude Code.
+    #[serde(default)]
+    pub claude_code: bool,
 }
 
 impl Connection {
@@ -59,9 +66,21 @@ mod tests {
         let path = dir.path().join("connect").join("connection.json");
         let connection = Connection {
             login: "octocat".to_string(),
+            server: Some("http://localhost:3000".to_string()),
+            claude_code: true,
         };
         connection.save(&path).unwrap();
         assert_eq!(Connection::load(&path).unwrap(), Some(connection));
+    }
+
+    #[test]
+    fn a_record_with_only_a_login_still_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("connection.json");
+        fs::write(&path, r#"{"login":"octocat"}"#).unwrap();
+        let connection = Connection::load(&path).unwrap().unwrap();
+        assert_eq!(connection.server, None);
+        assert!(!connection.claude_code);
     }
 
     #[test]
