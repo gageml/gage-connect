@@ -12,10 +12,10 @@ use clap::Args;
 use cliclack as cli;
 use console::{Term, style};
 
-use crate::connection::{self, Connection};
 use crate::dialog::{self, DialogError, DialogResult};
 use crate::error::CliError;
-use crate::github::{self, Approval, DeviceCode};
+use gage_connect::connection::{self, Connection};
+use gage_connect::github::{self, Approval, DeviceCode};
 
 #[derive(Args)]
 pub struct InitArgs {

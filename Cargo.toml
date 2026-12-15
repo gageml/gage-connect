@@ -6,6 +6,10 @@ description = "Thin client for Gage"
 license = "Apache-2.0"
 repository = "https://github.com/gageml/gage-connect"
 
+[lib]
+path = "src/lib.rs"
+doctest = false
+
 [[bin]]
 name = "gage-connect"
 path = "src/main.rs"

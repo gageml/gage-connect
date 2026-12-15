@@ -31,6 +31,16 @@ impl Connection {
         }
         fs::write(path, serde_json::to_string_pretty(self)?)
     }
+
+    /// Remove the connection recorded at `path`. Returns whether a
+    /// record was there.
+    pub fn remove(path: &Path) -> io::Result<bool> {
+        match fs::remove_file(path) {
+            Ok(()) => Ok(true),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
 }
 
 /// Where the connection is recorded: `<gage_home>/connect/connection.json`.
@@ -62,6 +72,19 @@ mod tests {
         };
         connection.save(&path).unwrap();
         assert_eq!(Connection::load(&path).unwrap(), Some(connection));
+    }
+
+    #[test]
+    fn a_removed_connection_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("connection.json");
+        let connection = Connection {
+            login: "octocat".to_string(),
+        };
+        connection.save(&path).unwrap();
+        assert!(Connection::remove(&path).unwrap());
+        assert_eq!(Connection::load(&path).unwrap(), None);
+        assert!(!Connection::remove(&path).unwrap());
     }
 
     #[test]

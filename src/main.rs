@@ -6,10 +6,8 @@ use crate::error::CliError;
 
 mod cmd_init;
 mod cmd_status;
-mod connection;
 mod dialog;
 mod error;
-mod github;
 mod style;
 
 /// Connect coding agent sessions on this machine to Gage
