@@ -24,11 +24,6 @@ permissions:
 env:
   BIN: gage-connect
 
-defaults:
-  run:
-    # Windows runners default to PowerShell; the steps are bash
-    shell: bash
-
 jobs:
   version:
     name: version
@@ -79,8 +74,6 @@ jobs:
             runner: macos-15
           - target: x86_64-apple-darwin
             runner: macos-15-intel
-          - target: x86_64-pc-windows-msvc
-            runner: windows-2025
     env:
       VERSION: ${{ needs.version.outputs.version }}
       TARGET: ${{ matrix.target }}
@@ -104,7 +97,7 @@ jobs:
 
       - name: Run
         run: |
-          reported="$("target/$TARGET/release/$BIN" --version | tr -d '\r')"
+          reported="$("target/$TARGET/release/$BIN" --version)"
           echo "$reported"
           [ "$reported" = "$BIN $VERSION" ]
 
@@ -113,22 +106,14 @@ jobs:
           name="$BIN-$VERSION-$TARGET"
           mkdir -p "dist/$name"
           cp LICENSE.txt README.md "dist/$name/"
-          cd dist
-          if [ "$RUNNER_OS" = Windows ]; then
-            cp "../target/$TARGET/release/$BIN.exe" "$name/"
-            7z a "$name.zip" "$name"
-          else
-            cp "../target/$TARGET/release/$BIN" "$name/"
-            tar -czf "$name.tar.gz" "$name"
-          fi
+          cp "target/$TARGET/release/$BIN" "dist/$name/"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
 
       - name: Artifact
         uses: actions/upload-artifact@v7
         with:
           name: ${{ env.BIN }}-${{ env.VERSION }}-${{ matrix.target }}
-          path: |
-            dist/*.tar.gz
-            dist/*.zip
+          path: dist/*.tar.gz
           if-no-files-found: error
 
   release:
