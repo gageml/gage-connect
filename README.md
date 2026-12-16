@@ -1,7 +1,7 @@
 # Gage connect
 
 Thin client for Gage. It sends the sessions of the coding agents on a computer
-to a Gage server: Claude Code, OpenCode, and Pi.
+to a Gage server: Claude Code, Codex, OpenCode, and Pi.
 
 ## Run from source
 

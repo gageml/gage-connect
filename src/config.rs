@@ -38,29 +38,40 @@ impl ConnectConfig {
     /// Write this as the `[connect]` section of the config at `path`, and
     /// leave the rest of the file as the user has it.
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
-        let text = match fs::read_to_string(path) {
-            Ok(text) => text,
-            Err(e) if e.kind() == ErrorKind::NotFound => String::new(),
-            Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
-        };
-        let mut document: DocumentMut = text
-            .parse()
-            .with_context(|| format!("reading {}", path.display()))?;
-        let section = document
-            .entry("connect")
-            .or_insert(Item::Table(Table::new()))
-            .as_table_like_mut()
-            .with_context(|| format!("connect is not a section in {}", path.display()))?;
-        match &self.sources {
-            Some(names) => section.insert("sources", value(names.iter().collect::<Array>())),
-            None => section.remove("sources"),
-        };
-        let writing = || format!("writing {}", path.display());
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir).with_context(writing)?;
-        }
-        fs::write(path, document.to_string()).with_context(writing)
+        edit(path, |document| {
+            let section = document
+                .entry("connect")
+                .or_insert(Item::Table(Table::new()))
+                .as_table_like_mut()
+                .context("connect is not a section")?;
+            match &self.sources {
+                Some(names) => section.insert("sources", value(names.iter().collect::<Array>())),
+                None => section.remove("sources"),
+            };
+            Ok(())
+        })
     }
+}
+
+/// Change the TOML file at `path` with `change`, which starts with an empty
+/// document when there is no file. What it does not touch stays as it is.
+pub fn edit(
+    path: &Path,
+    change: impl FnOnce(&mut DocumentMut) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    let reading = || format!("reading {}", path.display());
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e).with_context(reading),
+    };
+    let mut document: DocumentMut = text.parse().with_context(reading)?;
+    change(&mut document).with_context(reading)?;
+    let writing = || format!("writing {}", path.display());
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).with_context(writing)?;
+    }
+    fs::write(path, document.to_string()).with_context(writing)
 }
 
 #[derive(Debug, Default, Deserialize)]

@@ -12,7 +12,7 @@ use crate::error::CliError;
 
 #[derive(Subcommand)]
 pub enum McpCommand {
-    /// Add the server to Claude Code, OpenCode, and Pi
+    /// Add the server to Claude Code, Codex, OpenCode, and Pi
     ///
     /// Adds it to those that are installed, for every project, and replaces
     /// an earlier one. A later login needs no new add.
@@ -20,7 +20,7 @@ pub enum McpCommand {
 
     /// Print the request headers that prove the login, as JSON
     ///
-    /// Claude Code runs this. The output holds the secret of this computer.
+    /// Claude Code and Codex run this. The output holds the secret of this computer.
     Headers,
 
     /// Print the value of the Authorization header that proves the login

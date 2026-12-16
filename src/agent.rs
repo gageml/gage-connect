@@ -2,12 +2,16 @@
 //! that they can search the user's sessions.
 
 use std::env;
-use std::path::Path;
+use std::path::{self, Path};
 use std::process::{Command, Output};
 
 use anyhow::{Context, bail};
+use gage_connect::connection::gage_home;
 use serde_json::{Value, json};
+use toml_edit::{Item, Table, value};
 
+use crate::collect::{Collector, codex::Codex};
+use crate::config;
 use crate::credential;
 
 /// The name an agent knows the Gage server by, which is part of the name
@@ -18,17 +22,19 @@ const SERVER_NAME: &str = "gage_connect";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Agent {
     Claude,
+    Codex,
     OpenCode,
     Pi,
 }
 
 impl Agent {
-    const ALL: [Self; 3] = [Self::Claude, Self::OpenCode, Self::Pi];
+    const ALL: [Self; 4] = [Self::Claude, Self::Codex, Self::OpenCode, Self::Pi];
 
     /// The name of its source, which is also that of its program.
     fn name(self) -> &'static str {
         match self {
             Self::Claude => "claude",
+            Self::Codex => "codex",
             Self::OpenCode => "opencode",
             Self::Pi => "pi",
         }
@@ -60,12 +66,34 @@ impl Agent {
                     .map(str::to_string)
                     .to_vec()
             }
+            Self::Codex => return self.add_to_codex(&connect, server),
             Self::OpenCode => {
                 opencode_args(&credential::authorization_path(&credential::path()), server)
             }
             Self::Pi => pi_args(&connect, server)?,
         };
         self.checked(&args)
+    }
+
+    /// Add the server to the config of Codex, whose `mcp add` has no option
+    /// for a command that gives headers.
+    fn add_to_codex(self, connect: &Path, server: &str) -> anyhow::Result<()> {
+        let output = self.run(&["--version".to_string()])?;
+        let version = String::from_utf8_lossy(&output.stdout);
+        if !can_run_headers_command(&version) {
+            bail!(
+                "version 0.{CODEX_MINOR} or later is needed, and this is {}",
+                version.trim()
+            );
+        }
+        let home = Codex.default_root().context("finding the Codex home")?;
+        // Codex runs the command with few of its own variables.
+        let gage_home = match env::var_os("GAGE_HOME") {
+            Some(_) => Some(path::absolute(gage_home()).context("finding the Gage home")?),
+            None => None,
+        };
+        let headers = codex_headers_command(connect, server, gage_home.as_deref())?;
+        add_to_codex_config(&home.join("config.toml"), server, &headers)
     }
 
     fn checked(self, args: &[String]) -> anyhow::Result<()> {
@@ -109,10 +137,63 @@ pub fn has_claude(added: &[(Agent, anyhow::Result<()>)]) -> bool {
 pub fn label(name: &str) -> &str {
     match name {
         "claude" => "Claude Code",
+        "codex" => "Codex",
         "opencode" => "OpenCode",
         "pi" => "Pi",
         name => name,
     }
+}
+
+/// The first minor version of Codex 0 that can run a command for headers.
+/// Earlier ones ignore the setting, and would be refused by the server.
+const CODEX_MINOR: u32 = 148;
+
+/// Whether the Codex that says `version`, such as `codex-cli 0.178.0`, can
+/// run a command for headers.
+fn can_run_headers_command(version: &str) -> bool {
+    let number = version.split_whitespace().last().unwrap_or_default();
+    let mut parts = number.split('.').map(|part| part.parse::<u32>().ok());
+    match (parts.next().flatten(), parts.next().flatten()) {
+        (Some(0), Some(minor)) => minor >= CODEX_MINOR,
+        (Some(_), _) => true,
+        (None, _) => false,
+    }
+}
+
+fn codex_headers_command(
+    connect: &Path,
+    server: &str,
+    gage_home: Option<&Path>,
+) -> anyhow::Result<String> {
+    let command = connect_command(connect, server, "headers")?;
+    let Some(home) = gage_home else {
+        return Ok(command);
+    };
+    let home = home
+        .to_str()
+        .with_context(|| format!("{} is not UTF-8", home.display()))?;
+    Ok(format!("GAGE_HOME={} {command}", shell_quote(home)))
+}
+
+/// Put the server in the Codex config at `path`. What else the user or
+/// Codex has set for it is kept, such as which tools need no approval.
+fn add_to_codex_config(path: &Path, server: &str, headers: &str) -> anyhow::Result<()> {
+    config::edit(path, |document| {
+        let mut servers = Table::new();
+        servers.set_implicit(true);
+        let entry = document
+            .entry("mcp_servers")
+            .or_insert(Item::Table(servers))
+            .as_table_like_mut()
+            .context("mcp_servers is not a section")?
+            .entry(SERVER_NAME)
+            .or_insert(Item::Table(Table::new()))
+            .as_table_like_mut()
+            .with_context(|| format!("mcp_servers.{SERVER_NAME} is not a section"))?;
+        entry.insert("url", value(format!("{server}/mcp")));
+        entry.insert("http_headers_helper", value(headers));
+        Ok(())
+    })
 }
 
 /// The arguments that add the server to OpenCode, which puts the content of
@@ -198,6 +279,46 @@ mod tests {
                 "headersHelper": r"'/opt/my apps/it'\''s' --server 'http://h:1' mcp headers",
             })
         );
+    }
+
+    #[test]
+    fn codex_is_given_a_command_and_keeps_its_other_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("codex/config.toml");
+        let read = || std::fs::read_to_string(&path).unwrap();
+        let add = |server: &str| {
+            let home = Some(Path::new("/my gage"));
+            let headers = codex_headers_command(Path::new("/opt/connect"), server, home).unwrap();
+            add_to_codex_config(&path, server, &headers).unwrap();
+        };
+        let entry = |server: &str| {
+            format!(
+                "[mcp_servers.gage_connect]\nurl = \"{server}/mcp\"\nhttp_headers_helper = \
+                 \"GAGE_HOME='/my gage' '/opt/connect' --server '{server}' mcp headers\"\n"
+            )
+        };
+        add("http://h:1");
+        assert_eq!(read(), entry("http://h:1"));
+
+        let before = "# mine\nmodel = \"m\" # fast\n\n[mcp_servers.other]\ncommand = \"x\"\n\n";
+        let after = "\n[mcp_servers.gage_connect.tools.query]\napproval_mode = \"approve\"\n";
+        std::fs::write(&path, format!("{before}{}{after}", entry("http://h:1"))).unwrap();
+        add("http://h:2");
+        assert_eq!(read(), format!("{before}{}{after}", entry("http://h:2")));
+    }
+
+    #[test]
+    fn a_codex_that_cannot_run_the_command_is_known_by_its_version() {
+        for version in [
+            "codex-cli 0.148.0\n",
+            "codex-cli 0.178.0-alpha.1",
+            "codex-cli 1.0.0",
+        ] {
+            assert!(can_run_headers_command(version), "{version}");
+        }
+        for version in ["codex-cli 0.147.9", "codex-cli", ""] {
+            assert!(!can_run_headers_command(version), "{version}");
+        }
     }
 
     #[test]
