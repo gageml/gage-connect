@@ -333,9 +333,9 @@ mod tests {
             sources_named(&Config::default(), &names)
                 .map(|sources| sources.into_iter().map(|s| s.name).collect::<Vec<_>>())
         };
-        assert_eq!(names(&[]).unwrap(), ["claude", "opencode", "pi"]);
+        assert_eq!(names(&[]).unwrap(), ["claude", "codex", "opencode", "pi"]);
         assert_eq!(names(&["pi"]).unwrap(), ["pi"]);
-        assert!(names(&["pi", "codex"]).is_err());
+        assert!(names(&["pi", "other"]).is_err());
 
         let mut config = Config::default();
         config.connect.sources = Some(vec!["pi".to_string()]);

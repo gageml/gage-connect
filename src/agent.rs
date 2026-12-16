@@ -109,6 +109,7 @@ pub fn has_claude(added: &[(Agent, anyhow::Result<()>)]) -> bool {
 pub fn label(name: &str) -> &str {
     match name {
         "claude" => "Claude Code",
+        "codex" => "Codex",
         "opencode" => "OpenCode",
         "pi" => "Pi",
         name => name,

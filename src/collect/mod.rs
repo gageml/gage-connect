@@ -16,6 +16,7 @@ use std::time::SystemTime;
 use crate::config::Config;
 
 mod claude;
+mod codex;
 mod opencode;
 mod pi;
 
@@ -72,7 +73,8 @@ pub struct Record {
 }
 
 /// The collectors, in the order their sources are listed.
-const COLLECTORS: [&dyn Collector; 3] = [&claude::Claude, &opencode::OpenCode, &pi::Pi];
+const COLLECTORS: [&dyn Collector; 4] =
+    [&claude::Claude, &codex::Codex, &opencode::OpenCode, &pi::Pi];
 
 /// A place where sessions are found.
 #[derive(Debug)]
@@ -313,6 +315,46 @@ mod tests {
     }
 
     #[test]
+    fn only_codex_sessions_that_a_person_started_are_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let id = |n: u32| format!("01a280bd-094b-7f20-911b-9ceeda8610c{n}");
+        let write = |name: &str, content: &str| {
+            let path = dir.path().join("sessions/2026/12/16").join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, content).unwrap();
+            path
+        };
+        let file = |n: u32| format!("rollout-2026-12-16T15-23-22-{}.jsonl", id(n));
+        let first = |source: &str| {
+            format!(
+                "{{\"type\":\"session_meta\",\"payload\":{{\"cwd\":\"/home/ada/my_app\"{source}}}}}\n"
+            )
+        };
+        let by_user = first(",\"thread_source\":\"user\"");
+        let user_path = write(&file(1), &by_user);
+        write(&file(2), &first(""));
+        write(&file(3), &first(",\"thread_source\":\"subagent\""));
+        let unfinished = write(&file(4), by_user.trim_end());
+        write(&format!("{}.zst", file(5)), &by_user);
+        write("rollout-2026-12-16T15-23-22-notes.jsonl", &by_user);
+        write(&format!("{}.jsonl", id(6)), &by_user);
+
+        let found = || {
+            let mut sessions = codex::Codex.sessions(dir.path()).unwrap();
+            sessions.sort_by(|a, b| a.id.cmp(&b.id));
+            sessions
+        };
+        let sessions = found();
+        let ids: Vec<_> = sessions.iter().map(|s| s.id.clone()).collect();
+        assert_eq!(ids, [id(1), id(2)]);
+        assert_eq!(sessions[0].project, "-home-ada-my-app");
+        assert_eq!(sessions[0].path, user_path);
+
+        fs::write(unfinished, &by_user).unwrap();
+        assert_eq!(found().len(), 3);
+    }
+
+    #[test]
     fn a_source_with_no_directory_has_no_sessions() {
         let dir = tempfile::tempdir().unwrap();
         for collector in COLLECTORS {
@@ -324,13 +366,13 @@ mod tests {
     #[test]
     fn config_sources_follow_the_defaults_without_repeats() {
         let config: Config = toml::from_str(
-            "[native]\ndefault = \"claude:\"\nwork = \"claude:/srv/claude\"\nold = \"codex:/srv/codex\"\n",
+            "[native]\ndefault = \"claude:\"\nwork = \"claude:/srv/claude\"\nold = \"other:/srv/other\"\n",
         )
         .unwrap();
         let (sources, unknown) = known(&config);
         let names: Vec<_> = sources.iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(names, ["claude", "opencode", "pi", "work"]);
+        assert_eq!(names, ["claude", "codex", "opencode", "pi", "work"]);
         assert_eq!(sources.last().unwrap().root, Path::new("/srv/claude"));
-        assert_eq!(unknown, ["old (codex:/srv/codex)"]);
+        assert_eq!(unknown, ["old (other:/srv/other)"]);
     }
 }
