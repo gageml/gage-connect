@@ -16,7 +16,7 @@ use std::time::SystemTime;
 use crate::config::Config;
 
 mod claude;
-mod codex;
+pub mod codex;
 mod opencode;
 mod pi;
 
