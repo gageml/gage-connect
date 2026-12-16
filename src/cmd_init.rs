@@ -181,7 +181,7 @@ mod tests {
 
     #[test]
     fn the_welcome_names_the_server_the_sessions_go_to() {
-        assert!(welcome("https://app.gage.io").contains("workspace on app.gage.io."));
+        assert!(welcome("https://gage.io").contains("workspace on gage.io."));
         assert!(welcome("http://127.0.0.1:3000").contains("workspace on 127.0.0.1:3000."));
     }
 }

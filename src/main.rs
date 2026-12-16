@@ -34,7 +34,7 @@ mod wire;
 #[command(name = "gage-connect", version)]
 struct Cli {
     /// Server to talk to [default: the one logged in to, otherwise
-    /// https://app.gage.io]
+    /// https://gage.io]
     #[arg(long, env = "GAGE_SERVER", value_name = "URL", global = true)]
     server: Option<String>,
 
