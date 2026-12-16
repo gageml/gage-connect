@@ -15,7 +15,7 @@ just run run        # starts copying again
 
 `init` shows a code to approve on GitHub in any browser, so it also works over
 SSH. Later commands use the server that it signed in to. For a server other than
-https://app.gage.io, give `init` a `--server` or set `GAGE_SERVER`.
+https://gage.io, give `init` a `--server` or set `GAGE_SERVER`.
 
 The first `just run` is the recipe, and what follows goes to `gage-connect`.
 

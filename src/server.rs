@@ -1,7 +1,7 @@
 //! Where the Gage server is.
 
 /// The server a new user connects to.
-const DEFAULT_URL: &str = "https://app.gage.io";
+const DEFAULT_URL: &str = "https://gage.io";
 
 /// The server's base URL, without a trailing slash: the one `named` on
 /// the command line or in the environment, otherwise the one this computer
