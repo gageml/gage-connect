@@ -43,16 +43,14 @@ impl Client {
         &self.server
     }
 
-    /// Exchange a GitHub token for a secret of this server, or `None` when
-    /// the server does not accept the token.
-    pub fn login(&self, github_token: &str) -> anyhow::Result<Option<LoggedIn>> {
+    /// Exchange what proves the user for a secret of this server, or `None`
+    /// when the server does not accept the proof.
+    pub fn login(&self, login: &Login) -> anyhow::Result<Option<LoggedIn>> {
         let url = self.url("auth");
         let mut response = self
             .agent
             .post(&url)
-            .send_json(Login {
-                github_token: github_token.to_string(),
-            })
+            .send_json(login)
             .with_context(|| format!("asking {url}"))?;
         match response.status().as_u16() {
             200 => Ok(Some(response.body_mut().read_json()?)),
@@ -154,11 +152,16 @@ mod tests {
     #[test]
     fn a_login_gives_a_secret_that_says_who_the_user_is() {
         let client = FakeServer::start().client();
-        let logged_in = client.login(GITHUB_TOKEN).unwrap().unwrap();
+        let login = |token: &str| {
+            client.login(&Login::GitHub {
+                github_token: token.to_string(),
+            })
+        };
+        let logged_in = login(GITHUB_TOKEN).unwrap().unwrap();
         assert_eq!(logged_in.login, "octocat");
         let status = client.status(Some(&logged_in.secret)).unwrap();
         assert_eq!(status.as_deref(), Some("octocat"));
-        assert!(client.login("bad").unwrap().is_none());
+        assert!(login("bad").unwrap().is_none());
     }
 
     #[test]

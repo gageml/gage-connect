@@ -13,9 +13,10 @@ just run status     # names the session sources
 just run run        # starts copying again
 ```
 
-`init` shows a code to approve on GitHub in any browser, so it also works over
-SSH. Later commands use the server that it signed in to. For a server other than
-https://gage.io, give `init` a `--server` or set `GAGE_SERVER`.
+`init` opens a browser to sign in, and the browser is then signed in to Gage
+too. Over SSH, or with `--device-code`, it shows a code to approve on GitHub in
+any browser. Later commands use the server that it signed in to. For a server
+other than https://gage.io, give `init` a `--server` or set `GAGE_SERVER`.
 
 The first `just run` is the recipe, and what follows goes to `gage-connect`.
 

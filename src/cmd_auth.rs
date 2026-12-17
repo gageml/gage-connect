@@ -1,33 +1,37 @@
 //! The `auth` commands: who this computer is logged in to Gage as.
 //!
-//! The user proves who they are on GitHub. The program shows a code, the
-//! user approves it on a GitHub page in any browser, and GitHub then gives
-//! a token. The Gage server takes the token and gives a secret of its own,
-//! which is what this computer keeps.
+//! The user logs in through the browser on this computer (see
+//! [`browser_login`]). Where there is none, such as over SSH, the program
+//! shows a code, the user approves it on a GitHub page in any browser, and
+//! GitHub then gives a token. Either way the Gage server gives a secret of
+//! its own, which is what this computer keeps.
 
 use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow};
-use clap::Subcommand;
+use clap::{Args, Subcommand};
 use cliclack as cli;
 use console::style;
 use gage_connect::connection::{self, Connection};
 use gage_connect::github::{self, Approval, DeviceCode};
 
+use crate::browser_login;
 use crate::client::{Client, not_logged_in};
 use crate::credential::{self, Credential};
 use crate::dialog::{self, DialogError, DialogResult};
 use crate::error::CliError;
+use crate::wire::{LoggedIn, Login};
 
 #[derive(Subcommand)]
 pub enum AuthCommand {
     /// Log in as a GitHub user
     ///
-    /// Shows a code to approve on GitHub, which says who you are. Does
-    /// nothing when this computer is already logged in. Later commands use
-    /// the server that this logged in to.
-    Login,
+    /// Opens your browser, which is then logged in to Gage too. Over SSH,
+    /// shows a code to approve on GitHub instead. Does nothing when this
+    /// computer is already logged in. Later commands use the server that
+    /// this logged in to.
+    Login(LoginArgs),
 
     /// Log out this computer
     Logout,
@@ -36,16 +40,23 @@ pub enum AuthCommand {
     Status,
 }
 
+#[derive(Args)]
+pub struct LoginArgs {
+    /// Log in with a code to enter on GitHub, in any browser
+    #[arg(long)]
+    device_code: bool,
+}
+
 pub fn run(command: &AuthCommand, client: &Client) -> Result<(), CliError> {
     match command {
-        AuthCommand::Login => dialog::run("Log in to Gage", || login_dialog(client)),
+        AuthCommand::Login(args) => dialog::run("Log in to Gage", || login_dialog(client, args)),
         AuthCommand::Logout => logout(),
         AuthCommand::Status => status(client),
     }
 }
 
-fn login_dialog(client: &Client) -> Result<DialogResult, DialogError> {
-    let login = ensure_login(client)?;
+fn login_dialog(client: &Client, args: &LoginArgs) -> Result<DialogResult, DialogError> {
+    let login = ensure_login(client, args)?;
     let path = connection::path();
     let earlier = Connection::load(&path).context("reading the connection record")?;
     Connection {
@@ -87,23 +98,26 @@ fn status(client: &Client) -> Result<(), CliError> {
     Err(CliError::exit(1))
 }
 
-/// The login of the user, who is asked to approve it on GitHub when this
-/// computer is not logged in to the server.
-pub fn ensure_login(client: &Client) -> Result<String, DialogError> {
+/// The login of the user, who is asked to log in when this computer is not
+/// logged in to the server.
+pub fn ensure_login(client: &Client, args: &LoginArgs) -> Result<String, DialogError> {
     // Asked even with no secret, so that a server that is down is found
-    // before the user goes to GitHub.
+    // before the user goes to the browser.
     match logged_in_as(client)? {
         Some(login) => Ok(login),
-        None => login_through_github(client),
+        None => log_in(client, args),
     }
 }
 
-/// Have the user approve on GitHub, log in with the token that gives, and
-/// keep the server's secret in place of any earlier one. Returns the user's
-/// login.
-fn login_through_github(client: &Client) -> Result<String, DialogError> {
-    let token = approved_token()?;
-    let Some(logged_in) = client.login(&token)? else {
+/// Have the user log in, and keep the server's secret in place of any
+/// earlier one. Returns the user's login.
+fn log_in(client: &Client, args: &LoginArgs) -> Result<String, DialogError> {
+    let logged_in = if args.device_code || !browser_login::is_available() {
+        login_through_github(client)?
+    } else {
+        browser_login::log_in(client)?
+    };
+    let Some(logged_in) = logged_in else {
         return Err(DialogError::Failed(format!(
             "{} refused the login",
             client.server()
@@ -120,6 +134,13 @@ fn login_through_github(client: &Client) -> Result<String, DialogError> {
         revoke(&earlier);
     }
     Ok(logged_in.login)
+}
+
+/// Have the user approve a code on GitHub, and log in with the token that
+/// gives. `None` is a refusal by the server.
+fn login_through_github(client: &Client) -> Result<Option<LoggedIn>, DialogError> {
+    let github_token = approved_token()?;
+    Ok(client.login(&Login::GitHub { github_token })?)
 }
 
 /// Have the server that issued `credential` forget it. A failure is only

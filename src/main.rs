@@ -6,6 +6,7 @@ use crate::client::Client;
 use crate::error::CliError;
 
 mod agent;
+mod browser_login;
 mod client;
 mod cmd_auth;
 mod cmd_delete;
