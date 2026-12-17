@@ -160,12 +160,13 @@ fn checked(output: Output) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Whether what launchd says of an agent is that it runs. Its first line
-/// about a state is that of the agent, and what follows is about parts of it.
+/// Whether what launchd says of an agent is that it runs, or is about to,
+/// as after a failure. Its first line about a state is that of the agent, and
+/// what follows is about parts of it.
 fn is_running(text: &str) -> bool {
     text.lines()
         .find_map(|line| line.trim().strip_prefix("state = "))
-        .is_some_and(|state| state == "running")
+        .is_some_and(|state| state != "not running")
 }
 
 fn plist(label: &str, spec: &Spec) -> String {
@@ -264,6 +265,9 @@ mod tests {
     fn the_first_state_is_that_of_the_agent() {
         let text = "gui/501/io.gage.connect = {\n\tstate = running\n\tx = {\n\t\tstate = active\n";
         assert!(is_running(text));
+        for state in ["xpcproxy", "spawn scheduled"] {
+            assert!(is_running(&format!("\tstate = {state}\n")));
+        }
         assert!(!is_running("\tstate = not running\n\tstate = running\n"));
         assert!(!is_running(""));
     }
