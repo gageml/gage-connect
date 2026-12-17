@@ -16,6 +16,11 @@ The steps are `work-` recipes in the `justfile`. A recipe takes the topic and
 runs from the main directory or from any worktree. Use `git` commands in a
 worktree.
 
+A worktree is a git worktree and never a `jj` workspace. VS Code shows the
+pending changes of each git worktree, which is how the user reviews them, and
+it does not show those of a `jj` workspace. The directory is named
+`workspaces/`, but do not run `jj workspace`.
+
 ## Start
 
 - `just work-start <topic>`.
@@ -34,31 +39,28 @@ it: `just run <arguments>` in `workspaces/<topic>`.
 
 The user reads the diff in their editor, runs the code, and gives feedback in
 the conversation or edits the files. Revise in place. Do not commit or push
-until the user says to submit.
+until the user says to ship.
 
-## Submit
+## Ship
 
-When the user says to submit:
+When the user says to submit, ship, or merge, run one command:
 
-- `git add -A`, then `git commit -m "<message>"` in the worktree.
-- `just work-push <topic>`. It runs `just check` and refuses to push when the
-  check fails or the worktree has uncommitted changes.
-- `just work-pr <topic>`, with `--title` and `--body` when the commit message
-  is not the pull request text. It waits for the checks.
-- Report the result and the pull request URL.
+- `just work-ship <topic> "<message>"`.
 
-A change to a submitted pull request goes the same way: edit, review in the
-worktree, then on the user's word commit, `just work-push <topic>`, and
-`just work-checks <topic>`. `just work-comments <number>` reads comments the
-user left on GitHub.
+It commits, runs `just check`, pushes, opens the pull request, waits for the
+checks, merges, removes the worktree, and brings the main directory and the
+local `main` branch to current `main`. The commit message is also the text of
+the pull request. Do not run the steps one at a time, and do not ask again
+between them. Report the result and the pull request URL.
 
-## Merge
+When a step fails, fix the cause and run the command again. When the fix goes
+beyond what the user reviewed, show it to them first.
 
-Merge only when the user says to merge: `just work-merge <topic>`. It
-squash-merges the pull request and then finishes the change. Never push to
-`main`.
+Never push to `main`.
 
-When the user merged on GitHub, run `just work-finish <topic>`. It removes the
-worktree and the branch, and brings the main directory to current `main`.
+When the user wants a pull request left open, commit, then use `just work-push
+<topic>` and `just work-pr <topic>`. `just work-comments <number>` reads
+comments the user left on GitHub. When the user merged on GitHub, run `just
+work-finish <topic>`.
 
 `just work-list` shows the worktrees and the open pull requests.
