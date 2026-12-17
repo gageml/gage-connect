@@ -76,7 +76,7 @@ pub enum Phase {
     Deleted,
     /// The server cannot be reached. It is tried again.
     Offline,
-    /// The user has to sign in again.
+    /// The user has to log in again.
     SignedOut,
     Stopped,
     /// It cannot go on until the user corrects what `reason` says.

@@ -145,6 +145,7 @@ pub const END: &str = "end";
 
 const OPEN: &str = "open";
 const MAIN: &str = "main";
+const LOG_OUT: &str = "log out";
 const DELETE: &str = "delete";
 const QUIT: &str = "quit";
 /// What the id of a choice of history starts with.
@@ -193,6 +194,13 @@ impl Items {
             &history,
             &agents,
             &PredefinedMenuItem::separator(),
+        ])
+        .context("making the menu")?;
+        if view.is_logged_in {
+            menu.append(&MenuItem::with_id(LOG_OUT, "Log Out", true, None))
+                .context("making the menu")?;
+        }
+        menu.append_items(&[
             &MenuItem::with_id(DELETE, "Delete My Data from Gage…", true, None),
             &MenuItem::with_id(QUIT, "Quit Gage", true, None),
         ])
@@ -226,12 +234,13 @@ fn choose(id: &str) -> anyhow::Result<()> {
     }
     match id {
         OPEN => open(),
+        LOG_OUT => connect(&["auth", "logout"]),
         DELETE => delete(),
         MAIN => match view().main.1 {
             Command::Pause => connect(&["pause"]),
             Command::Resume => connect(&["resume"]),
             Command::Start => connect(&["start"]),
-            Command::SignIn => connect(&["auth", "login"]),
+            Command::LogIn => connect(&["auth", "login"]),
         },
         _ => Ok(()),
     }
