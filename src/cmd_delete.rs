@@ -3,6 +3,7 @@
 use std::io::{self, BufRead, Write};
 
 use anyhow::Context;
+use gage_connect::state::Control;
 
 use crate::client::Client;
 use crate::cmd_auth;
@@ -10,18 +11,33 @@ use crate::error::CliError;
 
 const AGREEMENT: &str = "I AGREE";
 
-pub fn run(client: &Client) -> Result<(), CliError> {
+pub fn run(client: &Client, yes: bool) -> Result<(), CliError> {
     let credential = cmd_auth::credential(client)?;
-    println!("This will delete your data on the server. Type \"{AGREEMENT}\" and press Enter");
-    print!("> ");
-    io::stdout().flush().context("asking for agreement")?;
-    if !agreed(io::stdin().lock()).context("reading the answer")? {
+    if !yes && !ask()? {
         println!("Nothing was deleted");
         return Err(CliError::exit(1));
     }
-    let sessions = client.delete_data(&credential.secret)?;
+    // Paused first, so that nothing is sent again after the deletion. Other
+    // computers learn of it from the server.
+    let earlier = Control::load().context("reading what is set")?;
+    Control::deleted().save().context("pausing")?;
+    let sessions = match client.delete_data(&credential.secret) {
+        Ok(sessions) => sessions,
+        Err(e) => {
+            earlier.save().context("resuming")?;
+            return Err(e.into());
+        }
+    };
     println!("Deleted {sessions} sessions from {}", client.server());
+    println!("Copying is paused. To copy sessions again, run: gage-connect resume");
     Ok(())
+}
+
+fn ask() -> anyhow::Result<bool> {
+    println!("This will delete your data on the server. Type \"{AGREEMENT}\" and press Enter");
+    print!("> ");
+    io::stdout().flush().context("asking for agreement")?;
+    agreed(io::stdin().lock()).context("reading the answer")
 }
 
 /// Whether the next line of `input` is the agreement, as it is written.

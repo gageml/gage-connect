@@ -13,6 +13,7 @@ use indicatif::ProgressBar;
 
 use crate::client::{Client, not_logged_in};
 use crate::cmd_auth;
+use crate::cmd_background;
 use crate::cmd_sessions::{self, human_size, sessions_of};
 use crate::collect::{self, Session, Source};
 use crate::config::{self, Config};
@@ -56,6 +57,11 @@ pub fn run(client: &Client) -> Result<(), CliError> {
     println!("User    {user}");
     println!("Site    {site}");
     println!("Claude  {}", claude_code(connection.as_ref()));
+    println!("Gage    {}", cmd_background::standing());
+    println!(
+        "History {}",
+        cmd_background::history_text(config.connect.since)
+    );
     println!();
     println!("Running");
     match processes {
@@ -411,7 +417,7 @@ mod tests {
         };
         let server = FakeServer::start();
         let client = server.client();
-        let site = Site::new(&client, SECRET, "box");
+        let site = Site::new(&client, SECRET, "box", None);
         let mut sessions = source.sessions().unwrap();
         sessions.sort_by(|a, b| a.id.cmp(&b.id));
         // The server gets the first three. The second then grows, and the

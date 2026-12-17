@@ -6,9 +6,11 @@ use crate::client::Client;
 use crate::error::CliError;
 
 mod agent;
+mod applet;
 mod browser_login;
 mod client;
 mod cmd_auth;
+mod cmd_background;
 mod cmd_delete;
 mod cmd_init;
 mod cmd_mcp;
@@ -23,11 +25,13 @@ mod dialog;
 mod error;
 #[cfg(test)]
 mod fake_server;
+mod first_copy;
 mod process;
 mod push;
 mod release;
 mod screen;
 mod server;
+mod service;
 mod stop;
 mod style;
 mod wire;
@@ -49,10 +53,45 @@ struct Cli {
 enum Command {
     /// Set up Gage on this computer
     ///
-    /// Signs you in with GitHub, asks which sessions to copy, and lets
-    /// your coding agents search them. Then copies sessions until stopped,
-    /// as run does. Run it again to change the answer.
+    /// Signs you in with GitHub, asks which agents to use and how much to
+    /// copy, and lets your coding agents search it. Then copies your latest
+    /// sessions and asks to keep Gage running. Run it again to change an
+    /// answer.
     Init(cmd_init::InitArgs),
+
+    /// Keep Gage running in the background from each login on
+    ///
+    /// Installs a service of your user, and an icon in the system tray when
+    /// your desktop has one.
+    Background {
+        #[command(subcommand)]
+        command: Option<cmd_background::BackgroundCommand>,
+    },
+
+    /// Stop copying sessions until it is resumed
+    Pause,
+
+    /// Copy sessions again after a pause or a deletion
+    Resume,
+
+    /// Start Gage in the background after it was stopped
+    Start,
+
+    /// Stop Gage in the background until the next login
+    Stop,
+
+    /// Show or set how far back sessions are copied
+    History {
+        /// A number of days, or all
+        #[arg(value_name = "DAYS|all")]
+        history: Option<cmd_background::History>,
+    },
+
+    /// Show or set the sources that sessions are copied from
+    Sources {
+        /// The sources, as named by status
+        names: Vec<String>,
+    },
 
     /// Show what is set up, running, and copied
     ///
@@ -105,10 +144,28 @@ enum Command {
     /// Delete all of your data on the server
     ///
     /// Deletes the sessions of every site, after asking. Sessions on this
-    /// computer are not touched, and it stays logged in. Stop
-    /// gage-connect on every computer first, since one that runs sends its
-    /// sessions again.
-    Delete,
+    /// computer are not touched, and it stays logged in. Copying pauses on
+    /// every computer until you resume it there.
+    Delete {
+        /// Do not ask
+        #[arg(short, long)]
+        yes: bool,
+    },
+
+    /// Remove Gage Connect from this computer
+    Uninstall {
+        /// Skip prompts
+        #[arg(short, long)]
+        yes: bool,
+    },
+
+    /// What the applet runs before it ends
+    #[command(hide = true)]
+    StopService,
+
+    /// What the installer runs
+    #[command(hide = true)]
+    Installed,
 
     /// Manage identity
     Auth {
@@ -140,7 +197,17 @@ fn run(cli: &Cli) -> Result<(), CliError> {
         Command::List { source, .. } => cmd_sessions::list_stored(&client, source.as_deref()),
         Command::Query(args) => cmd_query::run(&client, args),
         Command::Mcp { command } => cmd_mcp::run(command, &client),
-        Command::Delete => cmd_delete::run(&client),
+        Command::Delete { yes } => cmd_delete::run(&client, *yes),
+        Command::Background { command } => cmd_background::run(command.as_ref(), &client),
+        Command::Pause => cmd_background::pause(),
+        Command::Resume => cmd_background::resume(),
+        Command::Start => cmd_background::start(),
+        Command::StopService => cmd_background::stop_service(),
+        Command::Stop => cmd_background::stop(),
+        Command::History { history } => cmd_background::history(*history),
+        Command::Sources { names } => cmd_background::sources(names),
+        Command::Uninstall { yes } => cmd_background::uninstall(*yes),
+        Command::Installed => cmd_background::installed(&client),
         Command::Auth { command } => cmd_auth::run(command, &client),
     }
 }

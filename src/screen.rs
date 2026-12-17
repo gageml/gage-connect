@@ -114,7 +114,8 @@ impl Screen {
                 state.draw();
                 area.enable_steady_tick(Duration::from_millis(100));
             }
-            None => println!("{HEADING}"),
+            // Nobody can press a key for a log.
+            None => println!("Copying sessions"),
         }
     }
 
