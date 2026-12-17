@@ -12,9 +12,9 @@ export CARGO_TARGET_DIR := main / "target"
 help:
     @just -l --unsorted
 
-# Build gage-connect
+# Build gage-connect and the applet
 build:
-    cargo build --locked
+    cargo build --locked --workspace
 
 # Run gage-connect with the given arguments
 run *args:
@@ -22,13 +22,13 @@ run *args:
 
 # Run tests
 test:
-    cargo test --locked
+    cargo test --locked --workspace
 
 # Full verification gate for the current directory: clippy, fmt, tests
 check:
-    cargo clippy --locked --all-targets -- -D warnings
-    cargo fmt --check
-    cargo test --locked
+    cargo clippy --locked --workspace --all-targets -- -D warnings
+    cargo fmt --all --check
+    cargo test --locked --workspace
 
 # Fetches, brings the main directory and the local main branch to
 # current main, and creates the worktree .claude/worktrees/<topic> on a

@@ -1,8 +1,10 @@
 # Build gage-connect for each target and publish a GitHub release.
 #
-# To release: merge a pull request that changes the version in Cargo.toml
-# and Cargo.lock, then push a tag named v<version> for the merged commit.
-# The release is published only when every build succeeds.
+# To release: merge a pull request that changes the version in Cargo.toml,
+# gage-tray/Cargo.toml, and Cargo.lock, then push a tag named v<version> for the merged commit.
+# The release is published only when every build succeeds. The branch
+# `release` then moves to it, unless it is a prerelease. The installer at
+# https://gage.io/connect.sh is scripts/connect.sh on that branch.
 #
 # A manual run, or a pull request that changes this file, builds every
 # target and publishes nothing.
@@ -42,6 +44,10 @@ jobs:
           version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
           if [ -z "$version" ]; then
             echo "::error::Could not read the version from Cargo.toml"
+            exit 1
+          fi
+          if ! grep -qx "version = \"$version\"" gage-tray/Cargo.toml; then
+            echo "::error::gage-tray has another version than $version"
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -90,10 +96,14 @@ jobs:
           rustup target add "$TARGET"
 
       - name: Test
-        run: cargo test --locked --target "$TARGET"
+        run: cargo test --locked --workspace --target "$TARGET"
 
       - name: Build
         run: cargo build --release --locked --target "$TARGET" --bin "$BIN"
+
+      - name: Build the applet
+        if: runner.os == 'Linux'
+        run: cargo build --release --locked --target "$TARGET" -p gage-tray
 
       - name: Run
         run: |
@@ -107,6 +117,9 @@ jobs:
           mkdir -p "dist/$name"
           cp LICENSE.txt README.md "dist/$name/"
           cp "target/$TARGET/release/$BIN" "dist/$name/"
+          if [ "$RUNNER_OS" = Linux ]; then
+            cp "target/$TARGET/release/gage-tray" "dist/$name/"
+          fi
           tar -C dist -czf "dist/$name.tar.gz" "$name"
 
       - name: Artifact
@@ -151,3 +164,8 @@ jobs:
             --generate-notes \
             "${prerelease[@]}" \
             dist/*
+          if [ "${#prerelease[@]}" = 0 ]; then
+            ref="repos/$GH_REPO/git/refs"
+            gh api -X PATCH "$ref/heads/release" -f sha="$GITHUB_SHA" -F force=true ||
+              gh api "$ref" -f ref=refs/heads/release -f sha="$GITHUB_SHA"
+          fi

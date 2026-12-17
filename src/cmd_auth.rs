@@ -40,7 +40,7 @@ pub enum AuthCommand {
     Status,
 }
 
-#[derive(Args)]
+#[derive(Args, Default)]
 pub struct LoginArgs {
     /// Log in with a code to enter on GitHub, in any browser
     #[arg(long)]
@@ -70,17 +70,22 @@ fn login_dialog(client: &Client, args: &LoginArgs) -> Result<DialogResult, Dialo
 }
 
 fn logout() -> Result<(), CliError> {
+    match forget()? {
+        Some(credential) => println!("Logged out of {}", credential.server),
+        None => println!("Not logged in"),
+    }
+    Ok(())
+}
+
+/// Give up the login of this computer. Returns what it was.
+pub fn forget() -> anyhow::Result<Option<Credential>> {
     let credential = load()?;
     if let Some(credential) = &credential {
         revoke(credential);
         Credential::remove(&credential::path()).context("removing the credential")?;
     }
     Connection::remove(&connection::path()).context("removing the connection record")?;
-    match credential {
-        Some(credential) => println!("Logged out of {}", credential.server),
-        None => println!("Not logged in"),
-    }
-    Ok(())
+    Ok(credential)
 }
 
 fn status(client: &Client) -> Result<(), CliError> {

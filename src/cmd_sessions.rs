@@ -9,9 +9,11 @@ use std::time::{Duration, SystemTime};
 use anyhow::{Context, anyhow, bail};
 use chrono::{DateTime, Local};
 use clap::Args;
+use gage_connect::state::Control;
 
 use crate::client::Client;
 use crate::cmd_auth;
+use crate::cmd_run;
 use crate::collect::{self, Session, Source};
 use crate::config::{self, Config};
 use crate::error::CliError;
@@ -82,7 +84,7 @@ pub fn list_stored(client: &Client, session_type: Option<&str>) -> Result<(), Cl
 pub fn held(client: &Client) -> anyhow::Result<Vec<Held>> {
     let credential = cmd_auth::credential(client)?;
     let site = Config::load(&config::path())?.site()?;
-    Ok(Site::new(client, &credential.secret, &site).held()?)
+    Ok(Site::new(client, &credential.secret, &site, None).held()?)
 }
 
 fn local_time(time: DateTime<Local>) -> String {
@@ -135,19 +137,32 @@ pub fn push(client: &Client, args: &PushArgs) -> Result<(), CliError> {
         );
     }
     let chosen = if args.sessions.is_empty() {
+        // A choice for this command is in place of the one in setup.
+        if let Some(since) = config.connect.since
+            && args.days.is_none()
+            && args.limit.is_none()
+        {
+            let since = SystemTime::from(since);
+            found.retain(|found| found.session.modified >= since);
+        }
         select(found, SystemTime::now(), args.days, args.limit)
     } else {
         named(found, &args.sessions)?
     };
     let credential = cmd_auth::credential(client)?;
     let site_name = config.site()?;
-    let site = Site::new(client, &credential.secret, &site_name);
+    let control = Control::load().context("reading whether data was deleted")?;
+    if control.is_deleted {
+        return Err(anyhow!(push::DELETED).into());
+    }
+    let site = Site::new(client, &credential.secret, &site_name, control.deletion);
     let mut held: HashMap<_, _> = site
         .held()
         .map_err(anyhow::Error::from)?
         .into_iter()
         .map(|h| ((h.attrs.session_type.clone(), h.id.clone()), h))
         .collect();
+    cmd_run::keep_deletion(site.deletion())?;
     let (mut sent, mut relabeled, mut current, mut failed) = (0, 0, 0, 0);
     for Found { source, session } in chosen {
         let session_type = source.collector.session_type().to_string();

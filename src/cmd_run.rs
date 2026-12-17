@@ -16,15 +16,18 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::{Context, anyhow};
 use clap::{Args, value_parser};
 use gage_connect::connection;
+use gage_connect::state::{Activity, AgentSessions, Control, Phase};
 
+use crate::agent;
 use crate::client::Client;
 use crate::cmd_auth;
 use crate::cmd_sessions::{Found, select, sources_named};
-use crate::collect::Source;
+use crate::collect::{self, Source};
 use crate::config::{self, Config};
+use crate::credential::Credential;
 use crate::error::CliError;
 use crate::process::{self, Record};
-use crate::push::{Error, Pushed, Site};
+use crate::push::{DELETED, Error, Pushed, Site};
 use crate::release;
 use crate::screen::Screen;
 use crate::stop;
@@ -44,6 +47,10 @@ pub struct RunArgs {
     #[arg(long, value_name = "SECONDS", default_value_t = DEFAULT_INTERVAL,
           value_parser = value_parser!(u64).range(1..))]
     interval: u64,
+
+    /// Run as the background service does
+    #[arg(long, hide = true)]
+    service: bool,
 }
 
 const DEFAULT_INTERVAL: u64 = 5;
@@ -54,20 +61,167 @@ impl Default for RunArgs {
             sources: Vec::new(),
             days: None,
             interval: DEFAULT_INTERVAL,
+            service: false,
         }
     }
 }
 
 /// Copy sessions until the process is stopped. It returns only when that
 /// fails.
+///
+/// As a service it does not fail for what the user can correct, such as a
+/// login that has ended. It waits for that, since nobody would start it again.
 pub fn run(client: &Client, args: &RunArgs) -> Result<(), CliError> {
-    let config = Config::load(&config::path())?;
-    let sources = sources_named(&config, &args.sources)?;
-    let credential = cmd_auth::credential(client)?;
-    let site_name = config.site()?;
     let Some(_lock) = lock(&lock_path())? else {
         return Err(anyhow!("gage-connect is already running").into());
     };
+    let screen = Screen::new();
+    let stopping = screen.clone();
+    stop::on_signal(move || {
+        if let Ok(Some(activity)) = Activity::load() {
+            let stopped = Activity {
+                phase: Phase::Stopped,
+                ..activity
+            };
+            // The process ends either way.
+            drop(stopped.save());
+        }
+        stopping.stop();
+    })
+    .context("preparing to be stopped")?;
+    let mut is_started = false;
+    loop {
+        let wishes = Wishes::load();
+        match copy(client, args, &wishes, &screen, &mut is_started) {
+            Ok(()) => {}
+            Err(Error::Deleted) => {
+                screen.note(DELETED);
+                Control::deleted().save().context("pausing")?;
+            }
+            Err(e) if args.service => {
+                let phase = match &e {
+                    Error::NotLoggedIn(_) => Phase::SignedOut,
+                    e => Phase::Failed {
+                        reason: e.to_string(),
+                    },
+                };
+                screen.note(&e.to_string());
+                report(client, &wishes, phase)?;
+                while Wishes::load() == wishes {
+                    thread::sleep(LOOK);
+                }
+            }
+            Err(e) => {
+                screen.restore_cursor();
+                return Err(anyhow!(e).into());
+            }
+        }
+    }
+}
+
+/// What the user decides, in the files of this computer.
+#[derive(PartialEq)]
+struct Wishes {
+    /// The error is kept as text, to tell when it is another one.
+    config: Result<Config, String>,
+    credential: Result<Option<Credential>, String>,
+    control: Control,
+}
+
+impl Wishes {
+    fn load() -> Self {
+        Self {
+            config: Config::load(&config::path()).map_err(|e| format!("{e:#}")),
+            credential: cmd_auth::load().map_err(|e| format!("{e:#}")),
+            control: Control::load().unwrap_or_default(),
+        }
+    }
+
+    fn is_changed(&self) -> bool {
+        let now = Self::load();
+        // Which deletion is known is for this program to write.
+        let control = Control {
+            deletion: self.control.deletion,
+            ..now.control.clone()
+        };
+        now.config != self.config || now.credential != self.credential || control != self.control
+    }
+}
+
+/// How often it is looked whether the user wants something else.
+const LOOK: Duration = Duration::from_secs(1);
+
+/// Wait for this time. Returns early, with true, when the user wants
+/// something else than before.
+fn wait_for(time: Duration, wishes: &Wishes) -> bool {
+    let until = Instant::now() + time;
+    loop {
+        if wishes.is_changed() {
+            return true;
+        }
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return false;
+        }
+        thread::sleep(left.min(LOOK));
+    }
+}
+
+/// Save how the copying stands, for the applet to show.
+fn report(client: &Client, wishes: &Wishes, phase: Phase) -> anyhow::Result<()> {
+    let config = wishes.config.clone().unwrap_or_default();
+    Activity {
+        phase,
+        version: release::INSTALLED.to_string(),
+        server: client.server().to_string(),
+        site: config.site().unwrap_or_default(),
+        agents: agents(&config),
+        since: config.connect.since.map(|since| since.timestamp()),
+    }
+    .save()
+    .context("saving how the copying stands")
+}
+
+/// The sources that have sessions, chosen or not.
+fn agents(config: &Config) -> Vec<AgentSessions> {
+    let chosen = config.connect.sources.as_ref();
+    collect::known(config)
+        .0
+        .into_iter()
+        .filter_map(|source| {
+            let sessions = source.sessions().ok()?.len();
+            (sessions > 0).then(|| AgentSessions {
+                label: agent::label(&source.name).to_string(),
+                is_chosen: chosen.is_none_or(|names| names.contains(&source.name)),
+                name: source.name,
+                sessions,
+            })
+        })
+        .collect()
+}
+
+/// Copy sessions as the user wishes, until the user wishes something else.
+fn copy(
+    client: &Client,
+    args: &RunArgs,
+    wishes: &Wishes,
+    screen: &Screen,
+    is_started: &mut bool,
+) -> Result<(), Error> {
+    let text = |e: &String| anyhow!("{e}");
+    let config = wishes.config.as_ref().map_err(text)?;
+    let sources = sources_named(config, &args.sources)?;
+    let credential = wishes.credential.as_ref().map_err(text)?;
+    let Some(credential) = credential.as_ref() else {
+        return Err(Error::NotLoggedIn(client.server().to_string()));
+    };
+    // The user may have logged in to another server since this started.
+    let current = Client::new(&credential.server);
+    let client = if args.service { &current } else { client };
+    if credential.server != client.server() {
+        return Err(Error::NotLoggedIn(client.server().to_string()));
+    }
+    let site_name = config.site()?;
     Record {
         pid: std::process::id(),
         version: release::INSTALLED.to_string(),
@@ -77,13 +231,38 @@ pub fn run(client: &Client, args: &RunArgs) -> Result<(), CliError> {
         days: args.days,
     }
     .save(&process::record_path())?;
+    if !*is_started {
+        screen.start();
+        *is_started = true;
+    }
+    if wishes.control.is_paused {
+        let phase = if wishes.control.is_deleted {
+            Phase::Deleted
+        } else {
+            Phase::Paused
+        };
+        report(client, wishes, phase)?;
+        screen.note("Copying is paused. To resume, run: gage-connect resume");
+        while !wait_for(LOOK, wishes) {}
+        return Ok(());
+    }
+    report(client, wishes, Phase::Starting)?;
 
-    let screen = Screen::new();
-    let stopping = screen.clone();
-    stop::on_signal(move || stopping.stop()).context("preparing to be stopped")?;
-    screen.start();
-    let site = Site::new(client, &credential.secret, &site_name);
+    let site = Site::new(
+        client,
+        &credential.secret,
+        &site_name,
+        wishes.control.deletion,
+    );
     let mut sender = Sender::new(site, &sources, args.days, screen.clone());
+    sender.since = config.connect.since.map(SystemTime::from);
+    sender.is_interrupted = Box::new(|| wishes.is_changed());
+    sender.progress = Box::new(|phase| {
+        // It is only shown. The copying itself does not depend on it.
+        if let Err(e) = report(client, wishes, phase) {
+            screen.note(&format!("{e:#}"));
+        }
+    });
     let interval = Duration::from_secs(args.interval);
     let mut wait = interval;
     let mut is_away = false;
@@ -95,7 +274,11 @@ pub fn run(client: &Client, args: &RunArgs) -> Result<(), CliError> {
                 }
                 is_away = false;
                 wait = interval;
+                keep_deletion(sender.site.deletion())?;
                 if pass == Pass::CutShort {
+                    if wishes.is_changed() {
+                        return Ok(());
+                    }
                     continue;
                 }
                 screen.caught_up();
@@ -105,15 +288,26 @@ pub fn run(client: &Client, args: &RunArgs) -> Result<(), CliError> {
                     screen.note(&format!("{e:#}. Trying again until it does"));
                 }
                 is_away = true;
+                (sender.progress)(Phase::Offline);
                 wait = (wait * 2).min(MAX_WAIT.max(interval));
             }
-            Err(e) => {
-                screen.restore_cursor();
-                return Err(anyhow!(e).into());
-            }
+            Err(e) => return Err(e),
         }
-        thread::sleep(wait);
+        if wait_for(wait, wishes) {
+            return Ok(());
+        }
     }
+}
+
+/// Remember the deletion that the server said is the last, when none was
+/// known. One that comes later then stops the copying.
+pub fn keep_deletion(deletion: Option<i64>) -> anyhow::Result<()> {
+    let mut control = Control::load().context("reading what is known of deletions")?;
+    if control.deletion.is_none() && deletion.is_some() {
+        control.deletion = deletion;
+        control.save().context("keeping the last deletion")?;
+    }
+    Ok(())
 }
 
 /// The longest wait between attempts to reach a server that is away.
@@ -164,6 +358,14 @@ struct Sender<'a> {
     /// worked since.
     logged: HashMap<Key, String>,
     screen: Screen,
+    /// Sessions that did not change since this time are passed over.
+    since: Option<SystemTime>,
+    /// Whether to end a pass before it is complete.
+    is_interrupted: Box<dyn Fn() -> bool + 'a>,
+    /// Is told how the copying stands, when that changes.
+    progress: Box<dyn Fn(Phase) + 'a>,
+    /// What was told last, and when.
+    told: Option<(Phase, Instant)>,
     /// When to ask for what the server has.
     refresh_at: Option<Instant>,
 }
@@ -187,6 +389,10 @@ impl<'a> Sender<'a> {
             failed: HashSet::new(),
             logged: HashMap::new(),
             screen,
+            since: None,
+            is_interrupted: Box::new(|| false),
+            progress: Box::new(|_| {}),
+            told: None,
             refresh_at: Some(Instant::now()),
         }
     }
@@ -204,15 +410,37 @@ impl<'a> Sender<'a> {
         for (i, found) in changed.into_iter().enumerate() {
             // One that failed was passed over, and is not done.
             let left = count - i + self.failed.len();
-            self.screen.progress(total.saturating_sub(left), total);
+            let done = total.saturating_sub(left);
+            self.screen.progress(done, total);
+            self.tell(Phase::Copying { done, total });
             // A first pass can send for hours. Listing the sessions again
             // lets one that is in use go ahead of old ones.
-            if started.elapsed() > MAX_PASS {
+            if started.elapsed() > MAX_PASS || (self.is_interrupted)() {
                 return Ok(Pass::CutShort);
             }
             self.push(&found)?;
         }
+        self.tell(Phase::UpToDate {
+            total,
+            failed: self.failed.len(),
+        });
         Ok(Pass::Complete)
+    }
+
+    /// Tell how the copying stands, when it is not as before. Numbers alone
+    /// are told at most once a second, since a pass can send many sessions.
+    fn tell(&mut self, phase: Phase) {
+        if let Some((last, at)) = &self.told {
+            let is_count = matches!(
+                (last, &phase),
+                (Phase::Copying { .. }, Phase::Copying { .. })
+            );
+            if *last == phase || (is_count && at.elapsed() < LOOK) {
+                return;
+            }
+        }
+        (self.progress)(phase.clone());
+        self.told = Some((phase, Instant::now()));
     }
 
     fn refresh(&mut self) -> Result<(), Error> {
@@ -247,6 +475,9 @@ impl<'a> Sender<'a> {
             }
         }
         let mut found = select(found, now, self.days, None);
+        if let Some(since) = self.since {
+            found.retain(|found| found.session.modified >= since);
+        }
         let total = found.len();
         found.retain(|found| {
             let key = key(found);
@@ -273,7 +504,7 @@ impl<'a> Sender<'a> {
         let name = format!("{}  {}", source.name, session.id);
         let pushed = match result {
             Ok(pushed) => pushed,
-            Err(e @ Error::NotLoggedIn(_)) => return Err(e),
+            Err(e @ (Error::NotLoggedIn(_) | Error::Deleted)) => return Err(e),
             Err(Error::Session(e)) => {
                 self.log_failure(key.clone(), &format!("{name}  failed: {e:#}"));
                 self.failed.insert(key);
@@ -358,7 +589,7 @@ mod tests {
         let (server, sources) = (FakeServer::start(), source(home.path()));
         let client = server.client();
         let mut sender = Sender::new(
-            Site::new(&client, SECRET, "box"),
+            Site::new(&client, SECRET, "box", None),
             &sources,
             None,
             Screen::new(),
@@ -389,7 +620,7 @@ mod tests {
         let (server, sources) = (FakeServer::start(), source(home.path()));
         let client = server.client();
         let mut sender = Sender::new(
-            Site::new(&client, SECRET, "box"),
+            Site::new(&client, SECRET, "box", None),
             &sources,
             None,
             Screen::new(),
@@ -414,7 +645,7 @@ mod tests {
         let (server, sources) = (FakeServer::start(), source(home.path()));
         let client = server.client();
         let mut sender = Sender::new(
-            Site::new(&client, SECRET, "box"),
+            Site::new(&client, SECRET, "box", None),
             &sources,
             None,
             Screen::new(),
@@ -439,12 +670,63 @@ mod tests {
     }
 
     #[test]
+    fn data_that_was_deleted_is_not_sent_again_unasked() {
+        let home = tempfile::tempdir().unwrap();
+        let (server, sources) = (FakeServer::start(), source(home.path()));
+        let client = server.client();
+        let sender = |deletion| {
+            let site = Site::new(&client, SECRET, "box", deletion);
+            Sender::new(site, &sources, None, Screen::new())
+        };
+        fs::write(file(home.path(), FIRST), "one\n").unwrap();
+        let mut first = sender(None);
+        pass(&mut first);
+        let known = first.site.deletion();
+        assert_eq!(known, Some(0));
+
+        server.delete_data();
+        // One that runs finds it when it sends, and one that starts before.
+        fs::write(file(home.path(), FIRST), "one\ntwo\n").unwrap();
+        for mut sender in [first, sender(known)] {
+            let result = sender.pass(SystemTime::now());
+            assert!(matches!(result, Err(Error::Deleted)), "{result:?}");
+        }
+        assert_eq!(server.content("claude", FIRST), None);
+
+        // As after the user resumed it
+        pass(&mut sender(None));
+        assert_eq!(server.content("claude", FIRST).unwrap(), b"one\ntwo\n");
+    }
+
+    #[test]
+    fn sessions_from_before_the_history_are_passed_over_until_they_change() {
+        let home = tempfile::tempdir().unwrap();
+        let (server, sources) = (FakeServer::start(), source(home.path()));
+        let client = server.client();
+        let path = file(home.path(), FIRST);
+        fs::write(&path, "one\n").unwrap();
+        let old = SystemTime::now() - Duration::from_secs(1000);
+        let opened = File::options().write(true).open(&path).unwrap();
+        opened.set_modified(old).unwrap();
+        fs::write(file(home.path(), SECOND), "new\n").unwrap();
+        let site = Site::new(&client, SECRET, "box", None);
+        let mut sender = Sender::new(site, &sources, None, Screen::new());
+        sender.since = Some(old + Duration::from_secs(500));
+        pass(&mut sender);
+        assert_eq!(server.content("claude", FIRST), None);
+        assert!(server.content("claude", SECOND).is_some());
+        fs::write(&path, "one\ntwo\n").unwrap();
+        pass(&mut sender);
+        assert_eq!(server.content("claude", FIRST).unwrap(), b"one\ntwo\n");
+    }
+
+    #[test]
     fn a_login_that_is_refused_ends_the_run() {
         let home = tempfile::tempdir().unwrap();
         let (server, sources) = (FakeServer::start(), source(home.path()));
         let client = server.client();
         let mut sender = Sender::new(
-            Site::new(&client, "wrong", "box"),
+            Site::new(&client, "wrong", "box", None),
             &sources,
             None,
             Screen::new(),
@@ -473,7 +755,7 @@ mod tests {
             collector: waiting,
             root: PathBuf::from("/x"),
         }];
-        let site = || Site::new(&client, SECRET, "box");
+        let site = || Site::new(&client, SECRET, "box", None);
         let mut sender = Sender::new(site(), &sources, None, Screen::new());
         pass(&mut sender);
         assert_eq!(server.content("waiting", "ses_1").unwrap(), b"1");

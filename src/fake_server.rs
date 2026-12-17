@@ -31,6 +31,8 @@ struct State {
     requests: usize,
     answer: Option<u16>,
     accepts_zstd: bool,
+    /// The number of the last deletion.
+    deletion: i64,
     /// How many bytes of content arrived, as they were sent.
     received: usize,
 }
@@ -58,6 +60,8 @@ impl FakeServer {
                 if state.accepts_zstd && request.url().ends_with("/sessions") {
                     headers.push(Header::from_bytes("Accept-Encoding", "zstd").unwrap());
                 }
+                let deletion = state.deletion.to_string();
+                headers.push(Header::from_bytes("Gage-Deletion", deletion).unwrap());
                 drop(state);
                 let response = Response::new(
                     status.into(),
@@ -109,8 +113,16 @@ impl FakeServer {
         }
     }
 
+    /// Lose every session, as a server that was restored can.
     pub fn delete_all(&self) {
         self.state().sessions.clear();
+    }
+
+    /// Delete the user's data, as they can in a browser.
+    pub fn delete_data(&self) {
+        let mut state = self.state();
+        state.sessions.clear();
+        state.deletion += 1;
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -146,12 +158,21 @@ fn answer(state: &mut State, request: &mut Request) -> (u16, Vec<u8>) {
     if !is_authorized {
         return (401, Vec::new());
     }
+    let known = request
+        .headers()
+        .iter()
+        .find(|h| h.field.equiv("Gage-Deletion"))
+        .map(|h| h.value.as_str().parse::<i64>().unwrap());
+    if known.is_some_and(|known| known < state.deletion) {
+        return (412, Vec::new());
+    }
     let key = |session_type: &str, id: &str| (session_type.to_string(), id.to_string());
     match (request.method(), path.as_slice()) {
         (Method::Get, ["auth"]) => ok(json!({"login": "octocat"})),
         (Method::Delete, ["data"]) => {
             let sessions = state.sessions.len();
             state.sessions.clear();
+            state.deletion += 1;
             ok(json!({"sessions": sessions}))
         }
         (Method::Get, ["sessions"]) => {

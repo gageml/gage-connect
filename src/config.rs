@@ -9,13 +9,14 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, anyhow};
+use chrono::{DateTime, FixedOffset, SecondsFormat};
 use gage_connect::connection;
 use serde::Deserialize;
 use toml_edit::{Array, DocumentMut, Item, Table, value};
 
 use crate::wire::check_site;
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Config {
     site: SiteConfig,
@@ -32,6 +33,9 @@ pub struct ConnectConfig {
     /// The names of the sources whose sessions are copied. All are when
     /// this is not set.
     pub sources: Option<Vec<String>>,
+    /// Only sessions that changed since this time are copied. All are when
+    /// it is not set.
+    pub since: Option<DateTime<FixedOffset>>,
 }
 
 impl ConnectConfig {
@@ -47,6 +51,13 @@ impl ConnectConfig {
             match &self.sources {
                 Some(names) => section.insert("sources", value(names.iter().collect::<Array>())),
                 None => section.remove("sources"),
+            };
+            match &self.since {
+                Some(since) => section.insert(
+                    "since",
+                    value(since.to_rfc3339_opts(SecondsFormat::Secs, false)),
+                ),
+                None => section.remove("since"),
             };
             Ok(())
         })
@@ -74,7 +85,7 @@ pub fn edit(
     fs::write(path, document.to_string()).with_context(writing)
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Deserialize)]
 #[serde(default)]
 struct SiteConfig {
     name: Option<String>,
@@ -138,6 +149,7 @@ mod tests {
         let path = dir.path().join("home/config.toml");
         let mut choices = ConnectConfig {
             sources: Some(vec!["claude".to_string(), "pi".to_string()]),
+            since: Some(DateTime::parse_from_rfc3339("2026-11-28T09:30:00+01:00").unwrap()),
         };
         choices.save(&path).unwrap();
         assert_eq!(Config::load(&path).unwrap().connect, choices);
@@ -146,6 +158,7 @@ mod tests {
         fs::write(&path, rest).unwrap();
         choices.save(&path).unwrap();
         choices.sources = Some(vec!["pi".to_string()]);
+        choices.since = None;
         choices.save(&path).unwrap();
         assert!(fs::read_to_string(&path).unwrap().starts_with(rest));
         let config = Config::load(&path).unwrap();

@@ -27,7 +27,14 @@ pub struct Site<'a> {
     /// content may be sent compressed. One that does not say so may store
     /// compressed bytes as the session.
     accepts_zstd: Cell<bool>,
+    /// The deletion of the user's data that this computer knows of. It is
+    /// sent along, so that the server refuses what would bring back data
+    /// that was deleted since. `None` until a server said which is the last.
+    deletion: Cell<Option<i64>>,
 }
+
+/// The header with the number of a deletion. A later one has a higher number.
+const DELETION: &str = "Gage-Deletion";
 
 /// The zstd level of content that is sent.
 const LEVEL: i32 = 3;
@@ -121,6 +128,9 @@ pub enum Error {
     /// The server does not accept this computer's login. No request will
     /// work until the user logs in.
     NotLoggedIn(String),
+    /// The user's data was deleted, and this computer did not know of it.
+    /// Nothing is sent until the user says to.
+    Deleted,
     /// The server cannot be reached for now.
     Unavailable(anyhow::Error),
     /// It failed for this session, and others may work.
@@ -131,10 +141,15 @@ impl Display for Error {
     fn fmt(&self, f: &mut Formatter) -> fmt::Result {
         match self {
             Self::NotLoggedIn(server) => f.write_str(&not_logged_in(server)),
+            Self::Deleted => f.write_str(DELETED),
             Self::Unavailable(e) | Self::Session(e) => write!(f, "{e:#}"),
         }
     }
 }
+
+/// What to say when data was deleted.
+pub const DELETED: &str = "Your data was deleted from Gage, so nothing is copied. \
+                           To copy sessions again, run: gage-connect resume";
 
 impl std::error::Error for Error {}
 
@@ -145,14 +160,21 @@ impl From<anyhow::Error> for Error {
 }
 
 impl<'a> Site<'a> {
-    pub fn new(client: &'a Client, secret: &'a str, name: &'a str) -> Self {
+    /// `deletion` is the one this computer knows of, when it knows any.
+    pub fn new(client: &'a Client, secret: &'a str, name: &'a str, deletion: Option<i64>) -> Self {
         Self {
             client,
             secret,
             name,
             url: client.url("sessions"),
             accepts_zstd: Cell::new(false),
+            deletion: Cell::new(deletion),
         }
+    }
+
+    /// The deletion this computer knows of now.
+    pub fn deletion(&self) -> Option<i64> {
+        self.deletion.get()
     }
 
     /// The sessions the server holds for the user, from every site. Content
@@ -163,6 +185,14 @@ impl<'a> Site<'a> {
         let response = request.header("Authorization", self.bearer()).call();
         let mut response = self.checked(response)?;
         self.accepts_zstd.set(accepts_zstd(response.headers()));
+        if let Some(last) = deletion(response.headers()) {
+            match self.deletion.get() {
+                Some(known) if known < last => return Err(Error::Deleted),
+                // A server restored from a backup may not know the last one.
+                Some(_) => {}
+                None => self.deletion.set(Some(last)),
+            }
+        }
         // The default limit on an answer would stop a user with many
         // sessions.
         response
@@ -330,13 +360,14 @@ impl<'a> Site<'a> {
         held: &mut Option<Held>,
     ) -> Result<(), Error> {
         let url = format!("{}/{}/{id}", self.url, attrs.session_type);
-        let request = self.client.agent().put(url);
-        self.checked(
-            request
-                .query("restart", restart.to_string())
-                .header("Authorization", self.bearer())
-                .send_json(&attrs),
-        )?;
+        let mut request = self.client.agent().put(url);
+        request = request
+            .query("restart", restart.to_string())
+            .header("Authorization", self.bearer());
+        if let Some(deletion) = self.deletion.get() {
+            request = request.header(DELETION, deletion.to_string());
+        }
+        self.checked(request.send_json(&attrs))?;
         let size = match held {
             Some(held) if !restart => held.size,
             _ => 0,
@@ -374,6 +405,9 @@ impl<'a> Site<'a> {
         request = request
             .header("Authorization", self.bearer())
             .header("Content-Type", "application/octet-stream");
+        if let Some(deletion) = self.deletion.get() {
+            request = request.header(DELETION, deletion.to_string());
+        }
         let (response, transferred) = if self.accepts_zstd.get() {
             let body = zstd::bulk::compress(content, LEVEL).context("compressing content")?;
             request = request.header("Content-Encoding", "zstd");
@@ -424,6 +458,7 @@ impl<'a> Site<'a> {
         match status {
             200..=299 => Ok(response),
             401 => Err(Error::NotLoggedIn(server.to_string())),
+            412 => Err(Error::Deleted),
             // Too many requests, or an answer of a proxy whose server is
             // down. A proxy's page says nothing more to the user.
             429 | 502..=504 | 520..=530 => {
@@ -449,6 +484,11 @@ fn accepts_zstd(headers: &HeaderMap) -> bool {
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(','))
         .any(|name| name.trim().eq_ignore_ascii_case("zstd"))
+}
+
+/// The last deletion of the user's data, when the server says it.
+fn deletion(headers: &HeaderMap) -> Option<i64> {
+    headers.get(DELETION)?.to_str().ok()?.parse().ok()
 }
 
 fn millis(time: SystemTime) -> anyhow::Result<i64> {
@@ -556,7 +596,7 @@ mod tests {
     fn a_session_is_sent_then_only_what_changed() {
         let (server, home) = (FakeServer::start(), tempfile::tempdir().unwrap());
         let client = server.client();
-        let site = Site::new(&client, SECRET, "ada@box");
+        let site = Site::new(&client, SECRET, "ada@box", None);
         let push = |content: &[u8]| {
             let (source, session) = session(home.path(), content);
             let mut held = first(&site);
@@ -593,7 +633,7 @@ mod tests {
             let (server, home) = (FakeServer::start(), tempfile::tempdir().unwrap());
             server.accept_zstd(accepts_zstd);
             let client = server.client();
-            let site = Site::new(&client, SECRET, "ada@box");
+            let site = Site::new(&client, SECRET, "ada@box", None);
             let (source, session) = session(home.path(), &content);
             let mut held = first(&site);
             let pushed = site.push(&source, &session, &mut held).unwrap();
@@ -612,7 +652,7 @@ mod tests {
     fn a_server_that_stores_compressed_bytes_is_noticed() {
         let (server, home) = (FakeServer::start(), tempfile::tempdir().unwrap());
         let client = server.client();
-        let site = Site::new(&client, SECRET, "ada@box");
+        let site = Site::new(&client, SECRET, "ada@box", None);
         let (source, session) = session(home.path(), &[b'a'; 1000]);
         let mut held = first(&site);
         server.accept_zstd(false);
@@ -649,7 +689,7 @@ mod tests {
     fn a_push_that_was_cut_off_resumes() {
         let (server, home) = (FakeServer::start(), tempfile::tempdir().unwrap());
         let client = server.client();
-        let site = Site::new(&client, SECRET, "ada@box");
+        let site = Site::new(&client, SECRET, "ada@box", None);
         let (source, session) = session(home.path(), b"0123456789");
         site.push(&source, &session, &mut None).unwrap();
         server.truncate_all(4);
@@ -662,7 +702,7 @@ mod tests {
     fn the_standing_says_what_a_push_would_do() {
         let (server, home) = (FakeServer::start(), tempfile::tempdir().unwrap());
         let client = server.client();
-        let site = Site::new(&client, SECRET, "box");
+        let site = Site::new(&client, SECRET, "box", None);
         let (source, found) = session(home.path(), b"0123456789");
         let standing_of =
             |session: &Session, name| standing(&source, session, first(&site).as_ref(), name);
@@ -680,7 +720,7 @@ mod tests {
     fn the_standing_of_records_has_no_size() {
         let (server, waiting) = (FakeServer::start(), Waiting::new());
         let client = server.client();
-        let site = Site::new(&client, SECRET, "box");
+        let site = Site::new(&client, SECRET, "box", None);
         let source = Source {
             name: "waiting".to_string(),
             collector: waiting,
@@ -703,10 +743,10 @@ mod tests {
         let client = server.client();
         let (source, session) = session(home.path(), b"0123456789");
         let mut held = None;
-        Site::new(&client, SECRET, "ada@box")
+        Site::new(&client, SECRET, "ada@box", None)
             .push(&source, &session, &mut held)
             .unwrap();
-        let site = Site::new(&client, SECRET, "box");
+        let site = Site::new(&client, SECRET, "box", None);
         let pushed = site.push(&source, &session, &mut held).unwrap();
         assert_eq!(pushed, Pushed::Relabeled);
         let held = first(&site).unwrap();

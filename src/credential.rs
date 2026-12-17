@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use gage_connect::connection;
 use serde::{Deserialize, Serialize};
 
+use crate::server;
+
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub struct Credential {
     /// The base URL of the server that issued the secret. The secret is
@@ -20,7 +22,11 @@ impl Credential {
     /// The credential kept at `path`, or `None` when there is none.
     pub fn load(path: &Path) -> io::Result<Option<Self>> {
         match fs::read_to_string(path) {
-            Ok(text) => Ok(Some(serde_json::from_str(&text)?)),
+            Ok(text) => {
+                let mut credential: Self = serde_json::from_str(&text)?;
+                credential.server = server::current(&credential.server).to_string();
+                Ok(Some(credential))
+            }
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e),
         }
@@ -95,6 +101,10 @@ mod tests {
         let mode = fs::metadata(&header).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
         assert_eq!(Credential::load(&path).unwrap(), Some(credential));
+        let earlier = r#"{"server":"https://app.gage.io","secret":"s"}"#;
+        fs::write(&path, earlier).unwrap();
+        let loaded = Credential::load(&path).unwrap().unwrap();
+        assert_eq!(loaded.server, "https://gage.io");
         Credential::remove(&path).unwrap();
         assert_eq!(Credential::load(&path).unwrap(), None);
         assert!(!header.exists());

@@ -31,7 +31,7 @@ impl Agent {
     const ALL: [Self; 4] = [Self::Claude, Self::Codex, Self::OpenCode, Self::Pi];
 
     /// The name of its source, which is also that of its program.
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
@@ -96,6 +96,32 @@ impl Agent {
         add_to_codex_config(&home.join("config.toml"), server, &headers)
     }
 
+    /// Remove the Gage server. One that was not added is as good as removed,
+    /// which the commands of the agents call a failure.
+    fn remove_server(self) -> anyhow::Result<Removed> {
+        match self {
+            Self::Claude => {
+                self.run(&["mcp", "remove", "--scope", "user", SERVER_NAME].map(str::to_string))?;
+            }
+            Self::Codex => {
+                let home = Codex.default_root().context("finding the Codex home")?;
+                let path = home.join("config.toml");
+                if path.exists() {
+                    remove_from_codex_config(&path)?;
+                }
+            }
+            Self::OpenCode => {
+                return Ok(Removed::ByHand(
+                    "remove gage_connect from the mcp section of its config",
+                ));
+            }
+            Self::Pi => {
+                self.run(&["mcp", "remove", SERVER_NAME].map(str::to_string))?;
+            }
+        }
+        Ok(Removed::Done)
+    }
+
     fn checked(self, args: &[String]) -> anyhow::Result<()> {
         let output = self.run(args)?;
         if !output.status.success() {
@@ -116,13 +142,40 @@ impl Agent {
     }
 }
 
+/// Whether the agent that a source is named for is installed.
+pub fn is_installed(name: &str) -> bool {
+    let mut agents = Agent::ALL.into_iter();
+    agents.any(|agent| agent.name() == name && agent.is_installed())
+}
+
 /// Add the Gage server at `server` to every agent that is installed, and
 /// say for each how that went.
 pub fn add_to_all(server: &str) -> Vec<(Agent, anyhow::Result<()>)> {
+    add_to(server, |_| true)
+}
+
+/// As `add_to_all`, for the agents that `is_chosen` says.
+pub fn add_to(server: &str, is_chosen: impl Fn(Agent) -> bool) -> Vec<(Agent, anyhow::Result<()>)> {
+    Agent::ALL
+        .into_iter()
+        .filter(|agent| agent.is_installed() && is_chosen(*agent))
+        .map(|agent| (agent, agent.add_server(server)))
+        .collect()
+}
+
+/// What came of removing the server from an agent.
+pub enum Removed {
+    Done,
+    /// The agent has no command for it, and this is what the user can do.
+    ByHand(&'static str),
+}
+
+/// Remove the Gage server from every agent that is installed.
+pub fn remove_from_all() -> Vec<(Agent, anyhow::Result<Removed>)> {
     Agent::ALL
         .into_iter()
         .filter(|agent| agent.is_installed())
-        .map(|agent| (agent, agent.add_server(server)))
+        .map(|agent| (agent, agent.remove_server()))
         .collect()
 }
 
@@ -192,6 +245,18 @@ fn add_to_codex_config(path: &Path, server: &str, headers: &str) -> anyhow::Resu
             .with_context(|| format!("mcp_servers.{SERVER_NAME} is not a section"))?;
         entry.insert("url", value(format!("{server}/mcp")));
         entry.insert("http_headers_helper", value(headers));
+        Ok(())
+    })
+}
+
+fn remove_from_codex_config(path: &Path) -> anyhow::Result<()> {
+    config::edit(path, |document| {
+        if let Some(servers) = document
+            .get_mut("mcp_servers")
+            .and_then(Item::as_table_like_mut)
+        {
+            servers.remove(SERVER_NAME);
+        }
         Ok(())
     })
 }
