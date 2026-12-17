@@ -7,9 +7,9 @@ use std::process::Command;
 use std::sync::mpsc::{self, RecvTimeoutError};
 
 use anyhow::{Context, bail};
-use tray_icon::{Icon, TrayIconBuilder};
+use tray_icon::{Icon, MouseButton, TrayIconBuilder, TrayIconEvent};
 
-use crate::applet::{Applet, LOOK, Next};
+use crate::applet::{Applet, LOOK, Next, STATUS};
 
 /// The program that does the work, beside this one.
 pub const CONNECT: &str = "gage-connect";
@@ -46,6 +46,19 @@ pub fn has_tray() -> anyhow::Result<bool> {
 /// Show the applet until it ends.
 pub fn run() -> anyhow::Result<()> {
     let (send, chosen) = mpsc::channel();
+    // The desktop opens the menu on a right click, and leaves a left click
+    // to the program.
+    let clicked = send.clone();
+    TrayIconEvent::set_event_handler(Some(move |event| {
+        if let TrayIconEvent::Click {
+            button: MouseButton::Left,
+            ..
+        } = event
+        {
+            // Fails only when the applet ends.
+            drop(clicked.send(STATUS.to_string()));
+        }
+    }));
     let mut applet = Applet::show(move |id| {
         // Fails only when the applet ends.
         drop(send.send(id));
