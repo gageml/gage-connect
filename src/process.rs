@@ -3,12 +3,18 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{self, Command};
+use std::process;
+#[cfg(unix)]
+use std::process::Command;
 use std::time::Duration;
 
-use anyhow::{Context, bail};
+use anyhow::Context;
+#[cfg(unix)]
+use anyhow::bail;
 use gage_connect::connection;
 use serde::{Deserialize, Serialize};
+#[cfg(windows)]
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 /// What a `run` is doing. The process listing does not say it, since most
 /// of it comes from the config and the login.
@@ -55,6 +61,30 @@ pub struct Process {
 }
 
 /// The user's `gage-connect` processes other than this one.
+#[cfg(windows)]
+pub fn others() -> anyhow::Result<Vec<Process>> {
+    let mut system = System::new().context("listing the processes")?;
+    let wanted = ProcessRefreshKind::nothing()
+        .with_cmd(UpdateKind::Always)
+        .with_user(UpdateKind::Always);
+    system.refresh_processes_specifics(ProcessesToUpdate::All, true, wanted);
+    let this = system
+        .process(Pid::from_u32(process::id()))
+        .context("this process is not listed")?;
+    Ok(system
+        .processes()
+        .values()
+        .filter(|p| p.pid() != this.pid() && p.user_id() == this.user_id())
+        .filter_map(|p| {
+            let words: Vec<_> = p.cmd().iter().map(|word| word.to_string_lossy()).collect();
+            let words = words.iter().map(AsRef::as_ref);
+            described(p.pid().as_u32(), Duration::from_secs(p.run_time()), words)
+        })
+        .collect())
+}
+
+/// The user's `gage-connect` processes other than this one.
+#[cfg(unix)]
 pub fn others() -> anyhow::Result<Vec<Process>> {
     // SAFETY: getuid has no preconditions and cannot fail
     let uid = unsafe { libc::getuid() };
@@ -77,11 +107,27 @@ pub fn others() -> anyhow::Result<Vec<Process>> {
 }
 
 /// The process on a line of `ps`, when it is a `gage-connect` command.
+#[cfg(unix)]
 fn parse(line: &str) -> Option<Process> {
     let mut words = line.split_whitespace();
     let pid = words.next()?.parse().ok()?;
     let running_for = elapsed(words.next()?)?;
-    let program = Path::new(words.next()?).file_name()?;
+    described(pid, running_for, words)
+}
+
+/// The process with the command line `words`, when that is of a
+/// `gage-connect` command.
+fn described<'a>(
+    pid: u32,
+    running_for: Duration,
+    mut words: impl Iterator<Item = &'a str>,
+) -> Option<Process> {
+    let program = Path::new(words.next()?);
+    let program = if cfg!(windows) {
+        program.file_stem()?
+    } else {
+        program.file_name()?
+    };
     if program != env!("CARGO_PKG_NAME") {
         return None;
     }
@@ -104,6 +150,7 @@ fn parse(line: &str) -> Option<Process> {
 }
 
 /// The time that `ps` writes as `[[days-]hours:]minutes:seconds`.
+#[cfg(unix)]
 fn elapsed(text: &str) -> Option<Duration> {
     let (days, time) = text.split_once('-').unwrap_or(("0", text));
     let mut seconds = 0;
@@ -119,6 +166,7 @@ fn elapsed(text: &str) -> Option<Duration> {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn a_process_is_known_by_its_program_and_command() {
         let process = |pid, seconds, command: &str, server: Option<&str>| {

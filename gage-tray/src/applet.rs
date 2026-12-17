@@ -70,6 +70,9 @@ impl Applet {
 
     /// Do what the item with this id is for.
     pub fn choose(&self, id: String) -> anyhow::Result<Next> {
+        if id == END {
+            return Ok(Next::End);
+        }
         if id == QUIT {
             connect(&["stop-service"])?;
             return Ok(Next::End);
@@ -127,6 +130,10 @@ fn icon() -> anyhow::Result<Icon> {
     pixels.truncate(info.buffer_size());
     Icon::from_rgba(pixels, info.width, info.height).context("making the icon")
 }
+
+/// What another program of Gage has the event loop give, for the applet
+/// alone to end.
+pub const END: &str = "end";
 
 const OPEN: &str = "open";
 const MAIN: &str = "main";

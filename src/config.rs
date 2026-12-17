@@ -108,13 +108,16 @@ impl Config {
     pub fn site(&self) -> anyhow::Result<String> {
         let name = match &self.site.name {
             Some(name) => name.clone(),
-            None => default_site(env::var_os("USER").as_deref(), &gethostname::gethostname())
+            None => default_site(env::var_os(USER).as_deref(), &gethostname::gethostname())
                 .context("the user and host are not known: set name under [site] in the config")?,
         };
         check_site(&name).map_err(|reason| anyhow!(reason))?;
         Ok(name)
     }
 }
+
+/// The variable with the name of the user.
+const USER: &str = if cfg!(windows) { "USERNAME" } else { "USER" };
 
 fn default_site(user: Option<&OsStr>, hostname: &OsStr) -> Option<String> {
     let (user, hostname) = (user?.to_str()?, hostname.to_str()?);

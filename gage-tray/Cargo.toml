@@ -19,8 +19,8 @@ chrono = "0.4"
 gage-connect = { path = ".." }
 png = "0.18"
 
-# The backend of Linux talks to the desktop over
-# D-Bus, so neither the build nor the program needs GTK.
+# On Linux the icon goes over D-Bus, so neither the build nor the program needs
+# GTK.
 [target.'cfg(target_os = "linux")'.dependencies]
 pollster = "0.4"
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
@@ -31,3 +31,18 @@ zbus = { version = "6", default-features = false, features = ["default-rt", "pro
 rfd = { version = "0.18", default-features = false }
 tao = { version = "0.38", default-features = false }
 tray-icon = { version = "0.28", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+rfd = { version = "0.18", default-features = false, features = ["common-controls-v6"] }
+tao = { version = "0.38", default-features = false }
+tray-icon = { version = "0.28", default-features = false }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+winresource = "0.1"

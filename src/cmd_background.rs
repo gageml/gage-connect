@@ -2,6 +2,7 @@
 //! it running, pausing it, and what is copied.
 
 use std::env;
+#[cfg(unix)]
 use std::path::Path;
 
 use anyhow::{Context, anyhow};
@@ -23,8 +24,11 @@ use crate::collect;
 use crate::config::{self, Config};
 use crate::dialog::{self, DialogError};
 use crate::error::CliError;
+use crate::program;
 use crate::release;
 use crate::service::{self, State};
+#[cfg(windows)]
+use crate::windows_user;
 
 #[derive(Subcommand)]
 pub enum BackgroundCommand {
@@ -84,6 +88,13 @@ pub const NO_SERVICES: &str = "this system has no service manager for your user.
 
 pub fn describe(installed: Installed) -> String {
     match installed {
+        Installed::WithApplet if cfg!(windows) => {
+            format!(
+                "Gage is running. It is in your {}, where Windows may put it \
+                 among the hidden icons (^)",
+                applet::PLACE
+            )
+        }
         Installed::WithApplet => format!("Gage is running. It is in your {}", applet::PLACE),
         Installed::ServiceAlone => "Gage is running in the background".to_string(),
     }
@@ -200,6 +211,10 @@ pub fn installed(client: &Client) -> Result<(), CliError> {
     } else {
         println!("To keep it running in the background, run: gage-connect background");
     }
+    #[cfg(windows)]
+    if let Some(dir) = env::current_exe().context("finding this program")?.parent() {
+        windows_user::remove_replaced(dir).context("removing the earlier version")?;
+    }
     Ok(())
 }
 
@@ -238,6 +253,17 @@ fn remove_all() -> Result<(), DialogError> {
         }
     }
     cmd_auth::forget()?;
+    remove_programs()?;
+    Ok(())
+}
+
+#[cfg(windows)]
+fn remove_programs() -> anyhow::Result<()> {
+    windows_user::remove_programs(&applet::program()?)
+}
+
+#[cfg(unix)]
+fn remove_programs() -> anyhow::Result<()> {
     let program = env::current_exe().context("finding this program")?;
     for path in [applet::program()?, program] {
         remove_file(&path)?;
@@ -245,6 +271,7 @@ fn remove_all() -> Result<(), DialogError> {
     Ok(())
 }
 
+#[cfg(unix)]
 fn remove_file(path: &Path) -> anyhow::Result<()> {
     match std::fs::remove_file(path) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
@@ -260,12 +287,8 @@ pub fn command_name() -> String {
     let Ok(program) = env::current_exe() else {
         return name.to_string();
     };
-    let is_found = env::var_os("PATH").is_some_and(|path| {
-        env::split_paths(&path)
-            .map(|dir| dir.join(name))
-            .find(|path| path.is_file())
-            .is_some_and(|found| found.canonicalize().ok() == program.canonicalize().ok())
-    });
+    let is_found = program::find(name)
+        .is_some_and(|found| found.canonicalize().ok() == program.canonicalize().ok());
     if is_found {
         name.to_string()
     } else {

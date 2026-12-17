@@ -2,8 +2,12 @@
 //! in the Gage home: what the user wants of the copying, and how it stands.
 
 use std::fs::{self, File, TryLockError};
-use std::io::{self, ErrorKind, Read, Write};
+use std::io::{self, ErrorKind};
+#[cfg(unix)]
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -131,6 +135,16 @@ fn save(path: &Path, value: &impl Serialize) -> io::Result<()> {
     }
     let part = path.with_extension(format!("{}.part", std::process::id()));
     fs::write(&part, serde_json::to_string_pretty(value)?)?;
+    // Windows refuses this while another program, such as a virus scanner,
+    // has the file open.
+    for _ in 0..20 {
+        match fs::rename(&part, path) {
+            Err(e) if cfg!(windows) && e.kind() == ErrorKind::PermissionDenied => {
+                thread::sleep(Duration::from_millis(50));
+            }
+            result => return result,
+        }
+    }
     fs::rename(part, path)
 }
 
@@ -141,19 +155,28 @@ pub fn lock_applet() -> io::Result<Option<File>> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
+    #[cfg_attr(windows, expect(unused_mut))]
     let mut file = open_lock(&path, true)?;
     match file.try_lock() {
         Ok(()) => {}
         Err(TryLockError::WouldBlock) => return Ok(None),
         Err(TryLockError::Error(e)) => return Err(e),
     }
-    file.set_len(0)?;
-    write!(file, "{}", std::process::id())?;
+    let pid = std::process::id().to_string();
+    // Windows lets no other program read a file that is locked.
+    #[cfg(windows)]
+    fs::write(applet_pid_path(), pid)?;
+    #[cfg(unix)]
+    {
+        file.set_len(0)?;
+        file.write_all(pid.as_bytes())?;
+    }
     Ok(Some(file))
 }
 
 /// The pid of the applet, when one runs.
 pub fn applet_pid() -> io::Result<Option<i32>> {
+    #[cfg_attr(windows, expect(unused_mut))]
     let mut file = match open_lock(&applet_lock_path(), false) {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         file => file?,
@@ -161,8 +184,14 @@ pub fn applet_pid() -> io::Result<Option<i32>> {
     match file.try_lock() {
         Ok(()) => Ok(None),
         Err(TryLockError::WouldBlock) => {
-            let mut text = String::new();
-            file.read_to_string(&mut text)?;
+            #[cfg(windows)]
+            let text = fs::read_to_string(applet_pid_path())?;
+            #[cfg(unix)]
+            let text = {
+                let mut text = String::new();
+                file.read_to_string(&mut text)?;
+                text
+            };
             Ok(text.trim().parse().ok())
         }
         Err(TryLockError::Error(e)) => Err(e),
@@ -176,6 +205,11 @@ fn open_lock(path: &Path, create: bool) -> io::Result<File> {
 
 fn applet_lock_path() -> PathBuf {
     connection::path().with_file_name("applet.lock")
+}
+
+#[cfg(windows)]
+fn applet_pid_path() -> PathBuf {
+    connection::path().with_file_name("applet.pid")
 }
 
 fn control_path() -> PathBuf {

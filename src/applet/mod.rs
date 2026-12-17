@@ -5,6 +5,8 @@
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(windows)]
+mod windows;
 
 use std::env;
 use std::path::PathBuf;
@@ -19,13 +21,21 @@ use gage_connect::state;
 pub use linux::{PLACE, install, is_installed, uninstall};
 #[cfg(target_os = "macos")]
 pub use macos::{PLACE, install, is_installed, uninstall};
+#[cfg(windows)]
+pub use windows::{PLACE, install, is_installed, uninstall};
 
 #[cfg(target_os = "linux")]
 use linux::ask_to_end;
 #[cfg(target_os = "macos")]
 use macos::ask_to_end;
+#[cfg(windows)]
+use windows::ask_to_end;
 
-const PROGRAM: &str = "gage-tray";
+pub const PROGRAM: &str = if cfg!(windows) {
+    "gage-tray.exe"
+} else {
+    "gage-tray"
+};
 
 /// Whether the applet can be shown: the program is there, and the desktop
 /// says that it has a place for it.
