@@ -32,6 +32,10 @@ panic = "abort"
 [profile.dev.package.libsqlite3-sys]
 opt-level = 3
 
+# As is zstd.
+[profile.dev.package.zstd-sys]
+opt-level = 3
+
 [dependencies]
 anyhow = "1.0.105"
 chrono = "0.4"
@@ -56,6 +60,8 @@ toml = "1"
 toml_edit = "0.25.21"
 ureq = { version = "3.6.0", features = ["json"] }
 uuid = "1"
+# As with rusqlite, gage-server has its own, and the two must agree.
+zstd = { version = "0.14", default-features = false }
 
 [dev-dependencies]
 tempfile = "3.27.0"

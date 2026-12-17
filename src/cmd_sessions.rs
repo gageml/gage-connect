@@ -15,7 +15,7 @@ use crate::cmd_auth;
 use crate::collect::{self, Session, Source};
 use crate::config::{self, Config};
 use crate::error::CliError;
-use crate::push::{self, Pushed, Site};
+use crate::push::{self, Pushed, Sent, Site};
 use crate::wire::Held;
 
 pub fn list(source: &str) -> Result<(), CliError> {
@@ -153,16 +153,11 @@ pub fn push(client: &Client, args: &PushArgs) -> Result<(), CliError> {
         let session_type = source.collector.session_type().to_string();
         let mut held = held.remove(&(session_type, session.id.clone()));
         match site.push(source, &session, &mut held) {
-            Ok(Pushed::Current | Pushed::Waiting(0)) => current += 1,
+            Ok(Pushed::Current | Pushed::Waiting(Sent { bytes: 0, .. })) => current += 1,
             Ok(Pushed::Relabeled) => relabeled += 1,
-            Ok(Pushed::Sent(bytes) | Pushed::Waiting(bytes)) => {
+            Ok(Pushed::Sent(content) | Pushed::Waiting(content)) => {
                 sent += 1;
-                println!(
-                    "{}  {}  sent {}",
-                    source.name,
-                    session.id,
-                    human_size(bytes)
-                );
+                println!("{}  {}  sent {content}", source.name, session.id);
             }
             Err(push::Error::Session(e)) => {
                 failed += 1;

@@ -10,7 +10,7 @@ use std::thread;
 use std::time::{Duration, UNIX_EPOCH};
 
 use serde_json::json;
-use tiny_http::{Method, Request, Response, Server};
+use tiny_http::{Header, Method, Request, Response, Server};
 
 use crate::client::Client;
 use crate::collect::{Batch, Collector, Content, Record, Records, Session};
@@ -30,6 +30,9 @@ struct State {
     sessions: BTreeMap<(String, String), (Attrs, Vec<u8>)>,
     requests: usize,
     answer: Option<u16>,
+    accepts_zstd: bool,
+    /// How many bytes of content arrived, as they were sent.
+    received: usize,
 }
 
 pub struct FakeServer {
@@ -42,14 +45,23 @@ impl FakeServer {
     pub fn start() -> Self {
         let server = Server::http("127.0.0.1:0").unwrap();
         let url = format!("http://{}", server.server_addr());
-        let state = Arc::new(Mutex::new(State::default()));
+        let state = Arc::new(Mutex::new(State {
+            accepts_zstd: true,
+            ..State::default()
+        }));
         let shared = Arc::clone(&state);
         thread::spawn(move || {
             for mut request in server.incoming_requests() {
-                let (status, body) = answer(&mut shared.lock().unwrap(), &mut request);
+                let mut state = shared.lock().unwrap();
+                let (status, body) = answer(&mut state, &mut request);
+                let mut headers = Vec::new();
+                if state.accepts_zstd && request.url().ends_with("/sessions") {
+                    headers.push(Header::from_bytes("Accept-Encoding", "zstd").unwrap());
+                }
+                drop(state);
                 let response = Response::new(
                     status.into(),
-                    Vec::new(),
+                    headers,
                     Cursor::new(body.clone()),
                     Some(body.len()),
                     None,
@@ -67,6 +79,17 @@ impl FakeServer {
     /// Answer every request with this status, or as usual again.
     pub fn answer_all_with(&self, status: Option<u16>) {
         self.state().answer = status;
+    }
+
+    /// Take compressed content and say so, or be a server that does not
+    /// know of it and stores what it gets as it is.
+    pub fn accept_zstd(&self, accepts: bool) {
+        self.state().accepts_zstd = accepts;
+    }
+
+    /// How many bytes of content arrived, as they were sent.
+    pub fn received(&self) -> usize {
+        self.state().received
     }
 
     /// How many requests there were.
@@ -162,6 +185,14 @@ fn answer(state: &mut State, request: &mut Request) -> (u16, Vec<u8>) {
             };
             if query["offset"] != content.len().to_string() {
                 return (409, json!({"size": content.len()}).to_string().into());
+            }
+            state.received += body.len();
+            let is_compressed = request
+                .headers()
+                .iter()
+                .any(|h| h.field.equiv("Content-Encoding") && h.value.as_str() == "zstd");
+            if is_compressed && state.accepts_zstd {
+                body = zstd::decode_all(&body[..]).unwrap();
             }
             content.extend(body);
             if let Some(cursor) = query.get("cursor") {
