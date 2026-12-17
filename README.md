@@ -10,8 +10,7 @@ curl -fsSL https://gage.io/connect.sh | sh
 ```
 
 This installs the program in `~/.local/bin` and sets Gage up. Run it again to
-upgrade. The script is [scripts/connect.sh](scripts/connect.sh) on the branch
-`release`.
+upgrade. The script is served by gage-server.
 
 ## In the background
 

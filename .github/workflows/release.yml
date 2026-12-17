@@ -2,9 +2,7 @@
 #
 # To release: merge a pull request that changes the version in Cargo.toml,
 # gage-tray/Cargo.toml, and Cargo.lock, then push a tag named v<version> for the merged commit.
-# The release is published only when every build succeeds. The branch
-# `release` then moves to it, unless it is a prerelease. The installer at
-# https://gage.io/connect.sh is scripts/connect.sh on that branch.
+# The release is published only when every build succeeds.
 #
 # A manual run, or a pull request that changes this file, builds every
 # target and publishes nothing.
@@ -164,8 +162,3 @@ jobs:
             --generate-notes \
             "${prerelease[@]}" \
             dist/*
-          if [ "${#prerelease[@]}" = 0 ]; then
-            ref="repos/$GH_REPO/git/refs"
-            gh api -X PATCH "$ref/heads/release" -f sha="$GITHUB_SHA" -F force=true ||
-              gh api "$ref" -f ref=refs/heads/release -f sha="$GITHUB_SHA"
-          fi

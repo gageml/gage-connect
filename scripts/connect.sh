@@ -6,7 +6,7 @@
 # Run it again to upgrade. Set GAGE_INSTALL_DIR to install in a directory
 # other than ~/.local/bin.
 #
-# gage.io redirects to this file on the branch `release`.
+# gage-server serves its own copy of this file. This one is for testing.
 
 set -eu
 
