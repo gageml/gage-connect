@@ -276,7 +276,7 @@ impl State {
     }
 }
 
-fn area_style(template: &str) -> ProgressStyle {
+pub fn area_style(template: &str) -> ProgressStyle {
     let frames: Vec<&str> = SPINNER_FRAMES.iter().copied().chain([" "]).collect();
     ProgressStyle::with_template(template)
         .expect("the template should be valid")

@@ -23,7 +23,9 @@ use crate::cmd_sessions::{Found, select, sources_named};
 use crate::collect::Source;
 use crate::config::{self, Config};
 use crate::error::CliError;
+use crate::process::{self, Record};
 use crate::push::{Error, Pushed, Site};
+use crate::release;
 use crate::screen::Screen;
 use crate::stop;
 use crate::wire::Held;
@@ -66,6 +68,15 @@ pub fn run(client: &Client, args: &RunArgs) -> Result<(), CliError> {
     let Some(_lock) = lock(&lock_path())? else {
         return Err(anyhow!("gage-connect is already running").into());
     };
+    Record {
+        pid: std::process::id(),
+        version: release::INSTALLED.to_string(),
+        server: client.server().to_string(),
+        site: site_name.clone(),
+        sources: sources.iter().map(|s| s.name.clone()).collect(),
+        days: args.days,
+    }
+    .save(&process::record_path())?;
 
     let screen = Screen::new();
     let stopping = screen.clone();

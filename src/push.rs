@@ -46,6 +46,55 @@ pub enum Pushed {
     Sent(Sent),
 }
 
+/// What the server has of a session, against the session as it is now.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Standing {
+    /// A push would do nothing.
+    Current,
+    /// The server has an earlier state of it or a part, or has it under an
+    /// earlier name of this site. This many bytes are to be sent, when
+    /// that is known without reading the session.
+    Behind(Option<u64>),
+    /// The server has nothing of it.
+    NotSent(Option<u64>),
+}
+
+/// How `session` stands with the server, which has `held` of it, for the
+/// site named `site`. This reads nothing of the session.
+pub fn standing(source: &Source, session: &Session, held: Option<&Held>, site: &str) -> Standing {
+    // A time before 1970 fails a push, so no session the server holds has
+    // the zero that stands for it here.
+    let native_mtime = millis(session.modified).unwrap_or_default();
+    match source.content(session) {
+        Content::File(_) => {
+            let size = session.size;
+            let from = match plan(held, site, native_mtime, size) {
+                Plan::Nothing => return Standing::Current,
+                Plan::Relabel => size,
+                Plan::Start { .. } => 0,
+                Plan::Extend { from } | Plan::Resume { from } => from,
+            };
+            let left = Some(size.saturating_sub(from));
+            match held {
+                Some(_) => Standing::Behind(left),
+                None => Standing::NotSent(left),
+            }
+        }
+        // The size of what the agent keeps is not that of the records.
+        Content::Records(_) => match held {
+            Some(held) if has_records(held, site, native_mtime) => Standing::Current,
+            Some(_) => Standing::Behind(None),
+            None => Standing::NotSent(None),
+        },
+    }
+}
+
+/// Whether the server has every record of a session that was last modified
+/// at `native_mtime`.
+fn has_records(held: &Held, site: &str, native_mtime: i64) -> bool {
+    held.attrs.site == site && held.is_whole() && held.attrs.native_mtime == native_mtime
+}
+
 /// How much content was sent.
 #[derive(Debug, Default, PartialEq)]
 pub struct Sent {
@@ -149,16 +198,15 @@ impl<'a> Site<'a> {
         held: &mut Option<Held>,
     ) -> Result<Pushed, Error> {
         let native_mtime = millis(session.modified)?;
-        let is_current = held
+        if held
             .as_ref()
-            .is_some_and(|h| h.attrs.site == self.name && h.is_whole());
-        if is_current
-            && held
-                .as_ref()
-                .is_some_and(|h| h.attrs.native_mtime == native_mtime)
+            .is_some_and(|h| has_records(h, self.name, native_mtime))
         {
             return Ok(Pushed::Current);
         }
+        let is_current = held
+            .as_ref()
+            .is_some_and(|h| h.attrs.site == self.name && h.is_whole());
         let cursor = held.as_ref().and_then(|h| h.attrs.cursor.clone());
         let Batch {
             records,
@@ -474,7 +522,7 @@ mod tests {
     use super::*;
     use crate::collect;
     use crate::config::Config;
-    use crate::fake_server::{FakeServer, SECRET};
+    use crate::fake_server::{FakeServer, SECRET, Waiting};
 
     const ID: &str = "dad2cbe4-bbf8-4166-a5b3-5d1827c0f475";
 
@@ -608,6 +656,45 @@ mod tests {
         let pushed = site.push(&source, &session, &mut first(&site)).unwrap();
         assert_eq!(sent(pushed).bytes, 6);
         assert_eq!(server.content("claude", ID).unwrap(), b"0123456789");
+    }
+
+    #[test]
+    fn the_standing_says_what_a_push_would_do() {
+        let (server, home) = (FakeServer::start(), tempfile::tempdir().unwrap());
+        let client = server.client();
+        let site = Site::new(&client, SECRET, "box");
+        let (source, found) = session(home.path(), b"0123456789");
+        let standing_of =
+            |session: &Session, name| standing(&source, session, first(&site).as_ref(), name);
+        assert_eq!(standing_of(&found, "box"), Standing::NotSent(Some(10)));
+        site.push(&source, &found, &mut None).unwrap();
+        assert_eq!(standing_of(&found, "box"), Standing::Current);
+        assert_eq!(standing_of(&found, "renamed"), Standing::Behind(Some(0)));
+        let (_, longer) = session(home.path(), b"0123456789more");
+        assert_eq!(standing_of(&longer, "box"), Standing::Behind(Some(4)));
+        server.truncate_all(4);
+        assert_eq!(standing_of(&found, "box"), Standing::Behind(Some(6)));
+    }
+
+    #[test]
+    fn the_standing_of_records_has_no_size() {
+        let (server, waiting) = (FakeServer::start(), Waiting::new());
+        let client = server.client();
+        let site = Site::new(&client, SECRET, "box");
+        let source = Source {
+            name: "waiting".to_string(),
+            collector: waiting,
+            root: "/x".into(),
+        };
+        let session = source.sessions().unwrap().remove(0);
+        let standing = |held: &Option<Held>| standing(&source, &session, held.as_ref(), "box");
+        let mut held = None;
+        assert_eq!(standing(&held), Standing::NotSent(None));
+        site.push(&source, &session, &mut held).unwrap();
+        assert_eq!(standing(&held), Standing::Behind(None));
+        waiting.finish();
+        site.push(&source, &session, &mut held).unwrap();
+        assert_eq!(standing(&held), Standing::Current);
     }
 
     #[test]
