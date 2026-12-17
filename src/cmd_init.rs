@@ -150,13 +150,13 @@ fn keep_running(yes: bool) -> Result<bool, DialogError> {
         (
             "Gage can copy new sessions as you work. Its icon shows what is copied. Click it to \
              pause, change what is copied, delete your data, or quit. It starts when you log in.",
-            "Add Gage to your system tray?",
+            format!("Add Gage to your {}?", applet::PLACE),
         )
     } else {
         (
             "Gage can copy new sessions as you work, as a service of your user that starts when \
              you log in.",
-            "Install the Gage service?",
+            "Install the Gage service?".to_string(),
         )
     };
     cli::log::info(dialog::wrap_text(&term, about))?;

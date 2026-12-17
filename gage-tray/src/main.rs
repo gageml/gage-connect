@@ -8,15 +8,52 @@
 #[cfg(target_os = "linux")]
 mod applet;
 #[cfg(target_os = "linux")]
+mod system;
+#[cfg(target_os = "linux")]
 mod view;
 
+use std::process::ExitCode;
+
 #[cfg(target_os = "linux")]
-fn main() -> std::process::ExitCode {
-    applet::main()
+fn main() -> ExitCode {
+    match std::env::args().nth(1).as_deref() {
+        None => exit_code(applet::run()),
+        Some("--version") => {
+            println!("gage-tray {}", env!("CARGO_PKG_VERSION"));
+            ExitCode::SUCCESS
+        }
+        Some("--check") => match system::has_tray() {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) => ExitCode::from(NO_TRAY),
+            Err(e) => {
+                eprintln!("{e:#}");
+                ExitCode::from(NO_TRAY)
+            }
+        },
+        Some(other) => {
+            eprintln!("unknown argument {other:?}. There are --check and --version");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// The exit code of `--check` when the desktop has no place for the icon.
+#[cfg(target_os = "linux")]
+const NO_TRAY: u8 = 2;
+
+#[cfg(target_os = "linux")]
+fn exit_code(result: anyhow::Result<()>) -> ExitCode {
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{e:#}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 #[cfg(not(target_os = "linux"))]
-fn main() -> std::process::ExitCode {
+fn main() -> ExitCode {
     eprintln!("the applet is for Linux alone so far");
-    std::process::ExitCode::FAILURE
+    ExitCode::FAILURE
 }
