@@ -19,7 +19,7 @@ use gage_connect::connection;
 
 use crate::client::Client;
 use crate::cmd_auth;
-use crate::cmd_sessions::{Found, human_size, select, sources_named};
+use crate::cmd_sessions::{Found, select, sources_named};
 use crate::collect::Source;
 use crate::config::{self, Config};
 use crate::error::CliError;
@@ -276,14 +276,15 @@ impl<'a> Sender<'a> {
             }
         };
         self.logged.remove(&key);
+        let is_waiting = matches!(pushed, Pushed::Waiting(_));
         match pushed {
-            Pushed::Sent(bytes) | Pushed::Waiting(bytes) if bytes > 0 => {
-                let line = format!("{name}  sent {}", human_size(bytes));
+            Pushed::Sent(sent) | Pushed::Waiting(sent) if sent.bytes > 0 => {
+                let line = format!("{name}  sent {sent}");
                 self.screen.copied(&source.name, &session.id, &line);
             }
             _ => {}
         }
-        if !matches!(pushed, Pushed::Waiting(_)) {
+        if !is_waiting {
             self.settled.insert(key, (session.modified, session.size));
         }
         Ok(())

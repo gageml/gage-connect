@@ -1,5 +1,6 @@
 //! Sending sessions to the server.
 
+use std::cell::Cell;
 use std::fmt::{self, Display, Formatter};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -8,9 +9,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, anyhow};
 use ureq::Body;
-use ureq::http::Response;
+use ureq::http::{HeaderMap, Response, header};
 
 use crate::client::{Client, not_logged_in};
+use crate::cmd_sessions::human_size;
 use crate::collect::{Batch, Content, Records, Session, Source};
 use crate::wire::{Attrs, Held, MAX_CHUNK, Size};
 
@@ -21,7 +23,14 @@ pub struct Site<'a> {
     name: &'a str,
     /// The address of the user's sessions.
     url: String,
+    /// Whether the server said, when last asked for what it holds, that
+    /// content may be sent compressed. One that does not say so may store
+    /// compressed bytes as the session.
+    accepts_zstd: Cell<bool>,
 }
+
+/// The zstd level of content that is sent.
+const LEVEL: i32 = 3;
 
 /// What a push did.
 #[derive(Debug, PartialEq)]
@@ -29,13 +38,32 @@ pub enum Pushed {
     /// The server already had the whole session.
     Current,
     /// As `Current`, or bytes were sent, and the session has more that is
-    /// not finished. Carries how many bytes were sent.
-    Waiting(u64),
+    /// not finished.
+    Waiting(Sent),
     /// The server had the whole session under an earlier name of this
     /// site, and now has it under the present one.
     Relabeled,
-    /// This many bytes were sent.
-    Sent(u64),
+    Sent(Sent),
+}
+
+/// How much content was sent.
+#[derive(Debug, Default, PartialEq)]
+pub struct Sent {
+    /// The size of the content as it is in the session.
+    pub bytes: u64,
+    /// The size of what went to the server for it, which differs when the
+    /// content was compressed.
+    pub transferred: u64,
+}
+
+impl Display for Sent {
+    fn fmt(&self, f: &mut Formatter) -> fmt::Result {
+        f.write_str(&human_size(self.bytes))?;
+        if self.transferred != self.bytes {
+            write!(f, " ({} compressed)", human_size(self.transferred))?;
+        }
+        Ok(())
+    }
 }
 
 /// Why a request or a push failed, by what can be done about it.
@@ -74,16 +102,21 @@ impl<'a> Site<'a> {
             secret,
             name,
             url: client.url("sessions"),
+            accepts_zstd: Cell::new(false),
         }
     }
 
-    /// The sessions the server holds for the user, from every site.
+    /// The sessions the server holds for the user, from every site. Content
+    /// is sent compressed only after this has found that the server takes
+    /// it.
     pub fn held(&self) -> Result<Vec<Held>, Error> {
         let request = self.client.agent().get(&self.url);
         let response = request.header("Authorization", self.bearer()).call();
+        let mut response = self.checked(response)?;
+        self.accepts_zstd.set(accepts_zstd(response.headers()));
         // The default limit on an answer would stop a user with many
         // sessions.
-        self.checked(response)?
+        response
             .body_mut()
             .with_config()
             .limit(u64::MAX)
@@ -135,7 +168,7 @@ impl<'a> Site<'a> {
         let added: u64 = records.iter().map(|r| r.bytes.len() as u64).sum();
         if added == 0 && (held.is_none() || is_current) {
             return Ok(if is_waiting {
-                Pushed::Waiting(0)
+                Pushed::Waiting(Sent::default())
             } else {
                 Pushed::Current
             });
@@ -147,6 +180,7 @@ impl<'a> Site<'a> {
         let mut attrs = self.attrs(source, session, native_mtime, size + added);
         attrs.cursor = cursor;
         self.put(&session.id, attrs, false, held)?;
+        let mut sent = Sent::default();
         let mut chunk = Vec::new();
         let mut records = records.into_iter().peekable();
         while let Some(record) = records.next() {
@@ -155,14 +189,16 @@ impl<'a> Site<'a> {
                 .peek()
                 .is_none_or(|next| chunk.len() + next.bytes.len() > MAX_CHUNK);
             if is_full {
-                self.append(held, Some(record.cursor), &chunk)?;
+                self.append(held, Some(record.cursor), &chunk, &mut sent)?;
                 chunk.clear();
             }
         }
-        Ok(match added {
-            added if is_waiting => Pushed::Waiting(added),
-            0 => Pushed::Relabeled,
-            added => Pushed::Sent(added),
+        Ok(if is_waiting {
+            Pushed::Waiting(sent)
+        } else if added == 0 {
+            Pushed::Relabeled
+        } else {
+            Pushed::Sent(sent)
         })
     }
 
@@ -199,6 +235,7 @@ impl<'a> Site<'a> {
         };
         file.seek(SeekFrom::Start(start)).with_context(reading)?;
         let mut content = file.take(native_size - start);
+        let mut sent = Sent::default();
         let mut offset = start;
         while offset < native_size {
             let mut chunk = Vec::new();
@@ -210,9 +247,9 @@ impl<'a> Site<'a> {
             if chunk.is_empty() {
                 return Err(anyhow!("{} became shorter while it was read", path.display()).into());
             }
-            offset = self.append(held, None, &chunk)?;
+            offset = self.append(held, None, &chunk, &mut sent)?;
         }
-        Ok(Pushed::Sent(native_size - start))
+        Ok(Pushed::Sent(sent))
     }
 
     fn attrs(
@@ -265,12 +302,14 @@ impl<'a> Site<'a> {
     }
 
     /// Send content that goes at the end of what the server has. Returns
-    /// how much of the session the server then has.
+    /// how much of the session the server then has, and adds to `sent`.
+    /// Sizes are of the content before it is compressed.
     fn append(
         &self,
         held: &mut Option<Held>,
         cursor: Option<String>,
         content: &[u8],
+        sent: &mut Sent,
     ) -> Result<u64, Error> {
         let held = held
             .as_mut()
@@ -284,16 +323,35 @@ impl<'a> Site<'a> {
         if let Some(cursor) = &cursor {
             request = request.query("cursor", cursor);
         }
-        let response = request
+        request = request
             .header("Authorization", self.bearer())
-            .header("Content-Type", "application/octet-stream")
-            .send(content);
+            .header("Content-Type", "application/octet-stream");
+        let (response, transferred) = if self.accepts_zstd.get() {
+            let body = zstd::bulk::compress(content, LEVEL).context("compressing content")?;
+            request = request.header("Content-Encoding", "zstd");
+            (request.send(&body), body.len())
+        } else {
+            (request.send(content), content.len())
+        };
         let size: Size = self
             .checked(response)?
             .body_mut()
             .read_json()
             .context("reading the answer to sent content")
             .map_err(Error::Unavailable)?;
+        let expected = held.size + content.len() as u64;
+        if size.size != expected {
+            // As when the server was replaced by one that does not know of
+            // compressed content, and stored it as it was sent.
+            return Err(anyhow!(
+                "{} has {} bytes of the session where {expected} were expected",
+                self.client.server(),
+                size.size
+            )
+            .into());
+        }
+        sent.bytes += content.len() as u64;
+        sent.transferred += transferred as u64;
         held.size = size.size;
         if cursor.is_some() {
             held.attrs.cursor = cursor;
@@ -332,6 +390,17 @@ impl<'a> Site<'a> {
             }
         }
     }
+}
+
+/// Whether the headers of an answer say that the server takes content
+/// compressed with zstd.
+fn accepts_zstd(headers: &HeaderMap) -> bool {
+    headers
+        .get_all(header::ACCEPT_ENCODING)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .any(|name| name.trim().eq_ignore_ascii_case("zstd"))
 }
 
 fn millis(time: SystemTime) -> anyhow::Result<i64> {
@@ -423,6 +492,14 @@ mod tests {
         (source, session)
     }
 
+    /// What was sent, when the push was one that sent all there is.
+    fn sent(pushed: Pushed) -> Sent {
+        match pushed {
+            Pushed::Sent(sent) => sent,
+            other => panic!("{other:?}"),
+        }
+    }
+
     fn first(site: &Site) -> Option<Held> {
         site.held().unwrap().pop()
     }
@@ -446,11 +523,11 @@ mod tests {
 
         // More than two requests carry
         let mut content = vec![b'a'; MAX_CHUNK * 2 + 10];
-        assert_eq!(push(&content), Pushed::Sent(content.len() as u64));
+        assert_eq!(sent(push(&content)).bytes, content.len() as u64);
         content.extend(b"more");
-        assert_eq!(push(&content), Pushed::Sent(4));
+        assert_eq!(sent(push(&content)).bytes, 4);
         // Written again, shorter
-        assert_eq!(push(b"new"), Pushed::Sent(3));
+        assert_eq!(sent(push(b"new")).bytes, 3);
 
         let attrs = first(&site).unwrap().attrs;
         assert_eq!(attrs.site, "ada@box");
@@ -462,6 +539,65 @@ mod tests {
     }
 
     #[test]
+    fn content_is_compressed_when_the_server_takes_it() {
+        let content = b"0123456789".repeat(MAX_CHUNK / 5);
+        let received = |accepts_zstd| {
+            let (server, home) = (FakeServer::start(), tempfile::tempdir().unwrap());
+            server.accept_zstd(accepts_zstd);
+            let client = server.client();
+            let site = Site::new(&client, SECRET, "ada@box");
+            let (source, session) = session(home.path(), &content);
+            let mut held = first(&site);
+            let pushed = site.push(&source, &session, &mut held).unwrap();
+            let sent = sent(pushed);
+            assert_eq!(sent.bytes, content.len() as u64);
+            assert_eq!(sent.transferred, server.received() as u64);
+            assert_eq!(server.content("claude", ID).unwrap(), content);
+            assert_eq!(held, first(&site));
+            server.received()
+        };
+        assert_eq!(received(false), content.len());
+        assert!(received(true) < content.len() / 100);
+    }
+
+    #[test]
+    fn a_server_that_stores_compressed_bytes_is_noticed() {
+        let (server, home) = (FakeServer::start(), tempfile::tempdir().unwrap());
+        let client = server.client();
+        let site = Site::new(&client, SECRET, "ada@box");
+        let (source, session) = session(home.path(), &[b'a'; 1000]);
+        let mut held = first(&site);
+        server.accept_zstd(false);
+        let result = site.push(&source, &session, &mut held);
+        assert!(matches!(result, Err(Error::Session(_))), "{result:?}");
+        assert_eq!(held.unwrap().size, 0);
+    }
+
+    #[test]
+    fn the_compressed_size_is_shown_when_there_is_one() {
+        let shown = |bytes, transferred| Sent { bytes, transferred }.to_string();
+        assert_eq!(shown(12_000_000, 12_000_000), "12.0 MB");
+        assert_eq!(shown(12_000_000, 7_900_000), "12.0 MB (7.9 MB compressed)");
+    }
+
+    #[test]
+    fn zstd_is_found_among_the_accepted_encodings() {
+        let accepts = |values: &[&'static str]| {
+            let mut headers = HeaderMap::new();
+            for value in values {
+                headers.append(header::ACCEPT_ENCODING, value.parse().unwrap());
+            }
+            accepts_zstd(&headers)
+        };
+        assert!(accepts(&["zstd"]));
+        assert!(accepts(&["gzip, ZSTD"]));
+        assert!(accepts(&["gzip", "zstd"]));
+        assert!(!accepts(&[]));
+        assert!(!accepts(&["gzip"]));
+        assert!(!accepts(&["zstd;q=0"]));
+    }
+
+    #[test]
     fn a_push_that_was_cut_off_resumes() {
         let (server, home) = (FakeServer::start(), tempfile::tempdir().unwrap());
         let client = server.client();
@@ -470,7 +606,7 @@ mod tests {
         site.push(&source, &session, &mut None).unwrap();
         server.truncate_all(4);
         let pushed = site.push(&source, &session, &mut first(&site)).unwrap();
-        assert_eq!(pushed, Pushed::Sent(6));
+        assert_eq!(sent(pushed).bytes, 6);
         assert_eq!(server.content("claude", ID).unwrap(), b"0123456789");
     }
 
