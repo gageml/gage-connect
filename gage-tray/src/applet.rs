@@ -311,7 +311,7 @@ fn show_error(text: &str) {
     eprintln!("{text}");
     MessageDialog::new()
         .set_level(MessageLevel::Error)
-        .set_title("Gage")
+        .set_title("Gage Connect")
         .set_description(text)
         .show();
 }

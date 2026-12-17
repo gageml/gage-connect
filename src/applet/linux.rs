@@ -128,7 +128,7 @@ fn entry(program: &str, variables: &[(&str, String)]) -> String {
     format!(
         "[Desktop Entry]\n\
          Type=Application\n\
-         Name=Gage\n\
+         Name=Gage Connect\n\
          Comment=Search your coding agent sessions\n\
          Exec={command}\n\
          Icon=gage\n\
