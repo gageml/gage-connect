@@ -2,12 +2,12 @@
 //! own, so this has no event loop of a desktop.
 
 use std::env;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::{self, RecvTimeoutError};
 
 use anyhow::{Context, bail};
-use tray_icon::{Icon, MouseButton, TrayIconBuilder, TrayIconEvent};
+use tray_icon::{Icon, MouseButton, NativeIcon, TrayIconBuilder, TrayIconEvent};
 
 use crate::applet::{Applet, LOOK, Next, STATUS};
 
@@ -17,7 +17,30 @@ pub const CONNECT: &str = "gage-connect";
 pub const ICON: &[u8] = include_bytes!("../../../assets/gage.png");
 
 pub fn with_icon(builder: TrayIconBuilder, icon: Icon) -> TrayIconBuilder {
-    builder.with_icon(icon).with_title("Gage Connect")
+    let builder = builder.with_title("Gage Connect");
+    if is_icon_installed() {
+        builder.with_native_icon(NativeIcon::from_name(SYMBOLIC))
+    } else {
+        builder.with_icon(icon)
+    }
+}
+
+/// The icon by its name in the icon theme, which a desktop gives the color
+/// of its other icons.
+const SYMBOLIC: &str = "gage-symbolic";
+
+/// Whether setup put the icon where a desktop looks for it. A desktop shows
+/// nothing for a name that it does not find.
+fn is_icon_installed() -> bool {
+    let data = match env::var_os("XDG_DATA_HOME").map(PathBuf::from) {
+        Some(dir) if dir.is_absolute() => dir,
+        _ => match env::home_dir() {
+            Some(home) => home.join(".local/share"),
+            None => return false,
+        },
+    };
+    data.join(format!("icons/hicolor/symbolic/apps/{SYMBOLIC}.svg"))
+        .is_file()
 }
 
 /// Whether the desktop has a system tray. Every desktop that shows icons of
