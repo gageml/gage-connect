@@ -56,8 +56,9 @@ pub fn install(program: &Path) -> anyhow::Result<()> {
         .to_str()
         .with_context(|| format!("{} is not UTF-8", runner.display()))?;
     let user = windows_user::account()?;
-    let mut arguments = vec!["--service".to_string()];
-    arguments.extend(windows_user::set_arguments(&variables()));
+    // The program takes what it sets first.
+    let mut arguments = windows_user::set_arguments(&variables());
+    arguments.push("--service".to_string());
     let xml = xml(&user, runner, &windows_user::command_line(&arguments));
     // The one that runs is the program as it was before.
     if state()? == State::Running {
