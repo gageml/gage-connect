@@ -61,10 +61,12 @@ function Has-Sessions($count) {
 function Is-Phase($name) {
     (Get-Content -Raw "$env:GAGE_HOME\connect\activity.json" | ConvertFrom-Json).phase.name -eq $name
 }
-function New-Session($text) {
+function New-Session($text, $age = 0) {
     $id = [Guid]::NewGuid()
     $line = "{`"type`":`"user`",`"message`":{`"content`":`"session $text`"}}`n"
-    [IO.File]::WriteAllText("$env:CLAUDE_CONFIG_DIR\projects\C--app\$id.jsonl", $line)
+    $path = "$env:CLAUDE_CONFIG_DIR\projects\C--app\$id.jsonl"
+    [IO.File]::WriteAllText($path, $line)
+    [IO.File]::SetLastWriteTime($path, (Get-Date).AddMinutes(-$age))
 }
 function Install {
     '' | powershell -NoProfile -ExecutionPolicy Bypass -File "$repo\scripts\connect.ps1"
@@ -89,7 +91,8 @@ try {
     $arguments = "`"$repo\ci\server.py`"", $port, "`"$work\release`"", $version
     $server = Start-Process python $arguments -PassThru -WindowStyle Hidden
     Wait-For 'the server answers' { Has-Sessions 0 }
-    foreach ($n in 1..120) { New-Session $n }
+    # An hour apart, since the history starts at a time and not at a number
+    foreach ($n in 1..120) { New-Session $n (60 * $n) }
     $login = @{ server = $url; secret = 'test-secret' } | ConvertTo-Json
     [IO.File]::WriteAllText("$env:GAGE_HOME\connect\credential.json", $login)
     # An agent that is a script, as npm installs it. It writes down what it is
