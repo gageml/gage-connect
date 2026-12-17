@@ -57,9 +57,9 @@ just run status     # shows what is running and what is copied
 just run run        # copies in this terminal, until Ctrl-C
 ```
 
-`init` opens a browser to sign in, and the browser is then signed in to Gage
+`init` opens a browser to log in, and the browser is then logged in to Gage
 too. Over SSH, or with `--device-code`, it shows a code to approve on GitHub in
-any browser. Later commands use the server that it signed in to. For a server
+any browser. Later commands use the server that it logged in to. For a server
 other than https://gage.io, give `init` a `--server` or set `GAGE_SERVER`.
 
 The first `just run` is the recipe, and what follows goes to `gage-connect`.

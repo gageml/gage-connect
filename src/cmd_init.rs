@@ -70,7 +70,7 @@ fn set_up(client: &Client, args: &InitArgs) -> Result<DialogResult, DialogError>
     cli::log::info(format!("{welcome}\n\n{}", privacy.join("\n")))?;
     dialog::confirm_prompt(yes, "Continue?", true)?;
     let login = cmd_auth::ensure_login(client, &args.login)?;
-    cli::log::step(format!("Signed in as {login}"))?;
+    cli::log::step(format!("Logged in as {login}"))?;
 
     config.connect.sources = choose_sources(&config, yes)?;
     config.connect.since = choose_history(&config, yes)?;
