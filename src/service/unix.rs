@@ -1,8 +1,5 @@
-//! The background service: the `run` command, kept running by the service
-//! manager of the operating system for this user alone. That is systemd on
-//! Linux and launchd on macOS.
+//! The service of systemd on Linux and of launchd on macOS.
 
-use std::env;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -12,26 +9,11 @@ use service_manager::{
     ServiceStatus, ServiceStatusCtx, ServiceStopCtx, ServiceUninstallCtx,
 };
 
+use super::{State, variables};
+
 /// launchd knows the service by this name, and systemd by the last two
 /// parts of it, as `gage-connect.service`.
 const LABEL: &str = "io.gage.connect";
-
-/// What the user can have set to say where things are. The service manager
-/// does not run the user's shell, so the service is given what is set now.
-const VARIABLES: [&str; 5] = [
-    "GAGE_HOME",
-    "CLAUDE_CONFIG_DIR",
-    "CODEX_HOME",
-    "PI_CODING_AGENT_DIR",
-    "XDG_DATA_HOME",
-];
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum State {
-    NotInstalled,
-    Stopped,
-    Running,
-}
 
 /// Whether this user has a service manager that runs. A container often has
 /// none.
@@ -90,14 +72,6 @@ pub fn install(program: &Path) -> anyhow::Result<()> {
         stop()?;
     }
     start()
-}
-
-/// Those of the variables that are set, with their values.
-pub fn variables() -> Vec<(&'static str, String)> {
-    VARIABLES
-        .iter()
-        .filter_map(|name| Some((*name, env::var(name).ok().filter(|v| !v.is_empty())?)))
-        .collect()
 }
 
 pub fn start() -> anyhow::Result<()> {

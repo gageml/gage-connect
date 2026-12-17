@@ -82,10 +82,10 @@ fn add(client: &Client) -> Result<(), CliError> {
 pub const NO_SERVICES: &str = "this system has no service manager for your user. \
                                To copy sessions, run: gage-connect run";
 
-pub fn describe(installed: Installed) -> &'static str {
+pub fn describe(installed: Installed) -> String {
     match installed {
-        Installed::WithApplet => "Gage is running. It is in your system tray",
-        Installed::ServiceAlone => "Gage is running in the background",
+        Installed::WithApplet => format!("Gage is running. It is in your {}", applet::PLACE),
+        Installed::ServiceAlone => "Gage is running in the background".to_string(),
     }
 }
 
@@ -279,9 +279,9 @@ pub fn standing() -> String {
         return "not available on this system".to_string();
     }
     let applet = if applet::is_installed() {
-        ", with an icon in the system tray"
+        format!(", with an icon in the {}", applet::PLACE)
     } else {
-        ""
+        String::new()
     };
     let state = match service::state() {
         Ok(State::NotInstalled) => {
