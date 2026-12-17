@@ -1,7 +1,7 @@
 set positional-arguments
 
 # The main directory: the checkout that holds `.git`. A change is made
-# in a git worktree under its workspaces directory.
+# in a git worktree under its .claude/worktrees.
 main := `dirname "$(git rev-parse --path-format=absolute --git-common-dir)"`
 
 # Every worktree builds into the main directory's target, so a new
@@ -31,9 +31,10 @@ check:
     cargo test --locked
 
 # Fetches, brings the main directory and the local main branch to
-# current main, and creates the worktree workspaces/<topic> on a new branch <topic>.
+# current main, and creates the worktree .claude/worktrees/<topic> on a
+# new branch <topic>.
 #
-# Start a change in workspaces/<topic>
+# Start a change in .claude/worktrees/<topic>
 work-start topic: (_topic topic)
     #!/usr/bin/env bash
     set -euo pipefail
@@ -41,7 +42,7 @@ work-start topic: (_topic topic)
     git fetch --prune origin
     git checkout --quiet --detach origin/main
     git fetch --quiet . origin/main:main
-    git worktree add --no-track -b "$1" "workspaces/$1" origin/main
+    git worktree add --no-track -b "$1" ".claude/worktrees/$1" origin/main
 
 # Commits with the message, pushes, opens the pull request, waits for its
 # checks, merges it, removes the worktree, and brings main to what was
@@ -52,10 +53,10 @@ work-start topic: (_topic topic)
 work-ship topic message="": (_topic topic)
     #!/usr/bin/env bash
     set -euo pipefail
-    cd "{{ main }}/workspaces/$1"
+    cd "{{ main }}/.claude/worktrees/$1"
     if [ -n "$(git status --porcelain)" ]; then
         if [ -z "${2:-}" ]; then
-            echo "workspaces/$1 has uncommitted changes: give a message" >&2
+            echo ".claude/worktrees/$1 has uncommitted changes: give a message" >&2
             exit 1
         fi
         git add -A
@@ -75,9 +76,9 @@ work-ship topic message="": (_topic topic)
 work-push topic: (_topic topic)
     #!/usr/bin/env bash
     set -euo pipefail
-    cd "{{ main }}/workspaces/$1"
+    cd "{{ main }}/.claude/worktrees/$1"
     if [ -n "$(git status --porcelain)" ]; then
-        echo "workspaces/$1 has uncommitted changes: commit them first" >&2
+        echo ".claude/worktrees/$1 has uncommitted changes: commit them first" >&2
         exit 1
     fi
     just check
@@ -90,7 +91,7 @@ work-push topic: (_topic topic)
 work-pr topic *args: (_topic topic)
     #!/usr/bin/env bash
     set -euo pipefail
-    cd "{{ main }}/workspaces/$1"
+    cd "{{ main }}/.claude/worktrees/$1"
     topic=$1
     shift
     if [ $# -eq 0 ]; then set -- --fill; fi
@@ -129,8 +130,8 @@ work-merge topic: (_topic topic)
     "{{ just_executable() }}" --justfile "{{ justfile() }}" work-finish "$1"
 
 # Removes the worktree and the branch, and brings the main directory and
-# the local main branch to current main. Refuses when no pull request with this head is merged,
-# or when the worktree has uncommitted changes.
+# the local main branch to current main. Refuses when no pull request
+# with this head is merged, or when the worktree has uncommitted changes.
 #
 # Finish a merged change and remove its worktree
 work-finish topic: (_topic topic)
@@ -142,7 +143,7 @@ work-finish topic: (_topic topic)
         echo "no merged pull request has the head $1: nothing was removed" >&2
         exit 1
     fi
-    git worktree remove "workspaces/$1"
+    git worktree remove ".claude/worktrees/$1"
     # The squashed commit on main replaces the branch's commits, so git
     # does not see the branch as merged
     git branch --quiet -D "$1"
