@@ -1,15 +1,49 @@
 # Build and test on Windows, and then install gage-connect on the runner and use
 # it as a user does, with the task and the icon.
+#
+# It is slow, so a pull request runs it only when it changes a file that
+# Windows depends on in particular. Each push to main runs it, which finds what
+# a change to the other files broke. A new file for Windows may need a line here.
 
 name: Windows
 
 on:
   pull_request:
+    paths:
+      - ".github/workflows/windows.yml"
+      - "ci/windows.ps1"
+      - "ci/server.py"
+      - "scripts/connect.ps1"
+      - "assets/**"
+      - "src/**/windows.rs"
+      - "src/windows_user.rs"
+      - "src/agent.rs"
+      - "src/program.rs"
+      - "src/state.rs"
+      - "gage-tray/build.rs"
+      - "gage-tray/src/system/windows.rs"
+      - "src/applet/mod.rs"
+      - "src/service/mod.rs"
+      - "src/stop/mod.rs"
+      - "src/browser_login.rs"
+      - "src/cmd_background.rs"
+      - "src/process.rs"
+      - "gage-tray/src/main.rs"
+      - "gage-tray/src/system/mod.rs"
+      - "gage-tray/src/system/event_loop.rs"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "gage-tray/Cargo.toml"
+      - "rust-toolchain.toml"
+  push:
+    branches:
+      - main
 
 permissions:
   contents: read
 
-# A newer push to the same pull request cancels the run in progress
+# A newer push to the same pull request, or to main, cancels the run in
+# progress
 concurrency:
   group: windows-${{ github.ref }}
   cancel-in-progress: true
