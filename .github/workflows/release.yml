@@ -78,6 +78,12 @@ jobs:
             runner: macos-15
           - target: x86_64-apple-darwin
             runner: macos-15-intel
+          - target: x86_64-pc-windows-msvc
+            runner: windows-2022
+    # The shell of Windows is another one
+    defaults:
+      run:
+        shell: bash
     env:
       VERSION: ${{ needs.version.outputs.version }}
       TARGET: ${{ matrix.target }}
@@ -100,7 +106,7 @@ jobs:
         run: cargo build --release --locked --target "$TARGET" --bin "$BIN"
 
       - name: Build the applet
-        if: runner.os == 'Linux'
+        if: runner.os != 'macOS'
         run: cargo build --release --locked --target "$TARGET" -p gage-tray
 
       - name: Run
@@ -114,9 +120,11 @@ jobs:
           name="$BIN-$VERSION-$TARGET"
           mkdir -p "dist/$name"
           cp LICENSE.txt README.md "dist/$name/"
-          cp "target/$TARGET/release/$BIN" "dist/$name/"
-          if [ "$RUNNER_OS" = Linux ]; then
-            cp "target/$TARGET/release/gage-tray" "dist/$name/"
+          ending=
+          if [ "$RUNNER_OS" = Windows ]; then ending=.exe; fi
+          cp "target/$TARGET/release/$BIN$ending" "dist/$name/"
+          if [ "$RUNNER_OS" != macOS ]; then
+            cp "target/$TARGET/release/gage-tray$ending" "dist/$name/"
           fi
           tar -C dist -czf "dist/$name.tar.gz" "$name"
 

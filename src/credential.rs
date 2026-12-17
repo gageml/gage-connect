@@ -2,6 +2,7 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind, Write};
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
@@ -58,13 +59,16 @@ impl Credential {
 
 /// Create the file at `path`, readable by this user alone. The mode applies
 /// only to a file that this creates, so there must be none.
+///
+/// On Windows a file has the permissions of its directory. Those of a user's
+/// profile, where the Gage home is, are for the user, administrators, and
+/// the system, and administrators can read a file with a mode too.
 fn write_private(path: &Path, text: &str) -> io::Result<()> {
-    OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)?
-        .write_all(text.as_bytes())
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    options.open(path)?.write_all(text.as_bytes())
 }
 
 /// Where the value of the Authorization header is kept for the credential
@@ -81,6 +85,7 @@ pub fn path() -> PathBuf {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
@@ -94,12 +99,13 @@ mod tests {
             secret: "s3cret".to_string(),
         };
         credential.save(&path).unwrap();
-        let mode = fs::metadata(&path).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600);
         let header = authorization_path(&path);
         assert_eq!(fs::read_to_string(&header).unwrap(), "Bearer s3cret");
-        let mode = fs::metadata(&header).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600);
+        #[cfg(unix)]
+        for path in [&path, &header] {
+            let mode = fs::metadata(path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
         assert_eq!(Credential::load(&path).unwrap(), Some(credential));
         let earlier = r#"{"server":"https://app.gage.io","secret":"s"}"#;
         fs::write(&path, earlier).unwrap();

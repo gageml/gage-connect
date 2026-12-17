@@ -1,3 +1,5 @@
+use std::env;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
@@ -27,6 +29,7 @@ mod error;
 mod fake_server;
 mod first_copy;
 mod process;
+mod program;
 mod push;
 mod release;
 mod screen;
@@ -34,6 +37,8 @@ mod server;
 mod service;
 mod stop;
 mod style;
+#[cfg(windows)]
+mod windows_user;
 mod wire;
 
 /// Connect coding agent sessions on this machine to Gage
@@ -44,6 +49,10 @@ struct Cli {
     /// https://gage.io]
     #[arg(long, env = "GAGE_SERVER", value_name = "URL", global = true)]
     server: Option<String>,
+
+    /// What the agents on Windows give, where GAGE_HOME cannot be set
+    #[arg(long, value_name = "DIR", hide = true)]
+    gage_home: Option<PathBuf>,
 
     #[command(subcommand)]
     command: Command,
@@ -177,7 +186,12 @@ enum Command {
 fn main() -> ExitCode {
     // Every spinner and bar renders with the Gage theme
     dialog::install_theme();
-    exit_code(run(&Cli::parse()))
+    let cli = Cli::parse();
+    if let Some(home) = &cli.gage_home {
+        // SAFETY: no other thread was started yet
+        unsafe { env::set_var("GAGE_HOME", home) };
+    }
+    exit_code(run(&cli))
 }
 
 fn run(cli: &Cli) -> Result<(), CliError> {

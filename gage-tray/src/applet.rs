@@ -21,8 +21,6 @@ use crate::view::{Command, View};
 /// How often it is looked how the copying stands.
 pub const LOOK: Duration = Duration::from_secs(1);
 
-const ICON: &[u8] = include_bytes!("../../assets/gage.png");
-
 /// The icon with its menu, as it is shown.
 pub struct Applet {
     tray: TrayIcon,
@@ -72,6 +70,9 @@ impl Applet {
 
     /// Do what the item with this id is for.
     pub fn choose(&self, id: String) -> anyhow::Result<Next> {
+        if id == END {
+            return Ok(Next::End);
+        }
         if id == QUIT {
             connect(&["stop-service"])?;
             return Ok(Next::End);
@@ -109,18 +110,16 @@ fn view() -> View {
 }
 
 fn tray(view: &View, items: &Items) -> anyhow::Result<TrayIcon> {
-    TrayIconBuilder::new()
+    let builder = TrayIconBuilder::new()
         .with_id("gage")
-        .with_title("Gage")
         .with_tooltip(&view.status)
-        .with_icon(icon()?)
-        .with_menu(Box::new(items.menu.clone()))
-        .build()
-        .context("adding the icon to the system tray")
+        .with_menu(Box::new(items.menu.clone()));
+    let builder = system::with_icon(builder, icon()?);
+    builder.build().context("showing the icon")
 }
 
 fn icon() -> anyhow::Result<Icon> {
-    let mut reader = png::Decoder::new(io::Cursor::new(ICON))
+    let mut reader = png::Decoder::new(io::Cursor::new(system::ICON))
         .read_info()
         .context("reading the icon")?;
     let size = reader
@@ -131,6 +130,10 @@ fn icon() -> anyhow::Result<Icon> {
     pixels.truncate(info.buffer_size());
     Icon::from_rgba(pixels, info.width, info.height).context("making the icon")
 }
+
+/// What another program of Gage has the event loop give, for the applet
+/// alone to end.
+pub const END: &str = "end";
 
 const OPEN: &str = "open";
 const MAIN: &str = "main";

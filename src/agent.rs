@@ -13,6 +13,7 @@ use toml_edit::{Item, Table, value};
 use crate::collect::{Collector, codex::Codex};
 use crate::config;
 use crate::credential;
+use crate::program;
 
 /// The name an agent knows the Gage server by, which is part of the name
 /// of each tool: `mcp__gage_connect__query`.
@@ -46,9 +47,7 @@ impl Agent {
     }
 
     fn is_installed(self) -> bool {
-        env::var_os("PATH").is_some_and(|path_var| {
-            env::split_paths(&path_var).any(|dir| dir.join(self.name()).is_file())
-        })
+        program::find(self.name()).is_some()
     }
 
     /// Add the Gage server at `server` for this user, so that every project
@@ -135,7 +134,9 @@ impl Agent {
     }
 
     fn run(self, args: &[String]) -> anyhow::Result<Output> {
-        Command::new(self.name())
+        // On Windows a script is run only by its whole name.
+        let program = program::find(self.name()).unwrap_or_else(|| self.name().into());
+        Command::new(program)
             .args(args)
             .output()
             .with_context(|| format!("running {}", self.name()))
@@ -218,13 +219,18 @@ fn codex_headers_command(
     server: &str,
     gage_home: Option<&Path>,
 ) -> anyhow::Result<String> {
-    let command = connect_command(connect, server, "headers")?;
     let Some(home) = gage_home else {
-        return Ok(command);
+        return connect_command(connect, server, "headers");
     };
     let home = home
         .to_str()
         .with_context(|| format!("{} is not UTF-8", home.display()))?;
+    if cfg!(windows) {
+        // The shell of Windows cannot set a variable for one command.
+        let command = format!("--gage-home {} mcp headers", shell_quote(home));
+        return connect_with(connect, server, &command);
+    }
+    let command = connect_command(connect, server, "headers")?;
     Ok(format!("GAGE_HOME={} {command}", shell_quote(home)))
 }
 
@@ -264,7 +270,12 @@ fn remove_from_codex_config(path: &Path) -> anyhow::Result<()> {
 /// The arguments that add the server to OpenCode, which puts the content of
 /// the file at `authorization` in the header when it starts.
 fn opencode_args(authorization: &Path, server: &str) -> Vec<String> {
-    let header = format!("Authorization={{file:{}}}", authorization.display());
+    let mut path = authorization.display().to_string();
+    if cfg!(windows) {
+        // It goes into JSON, where a backslash would stand for something else.
+        path = path.replace('\\', "/");
+    }
+    let header = format!("Authorization={{file:{path}}}");
     let url = format!("{server}/mcp");
     [
         "mcp",
@@ -304,11 +315,15 @@ fn pi_args(connect: &Path, server: &str) -> anyhow::Result<Vec<String>> {
 
 /// The shell command that runs `mcp <command>` of this program.
 fn connect_command(connect: &Path, server: &str, command: &str) -> anyhow::Result<String> {
+    connect_with(connect, server, &format!("mcp {command}"))
+}
+
+fn connect_with(connect: &Path, server: &str, arguments: &str) -> anyhow::Result<String> {
     let connect = connect
         .to_str()
         .with_context(|| format!("{} is not UTF-8", connect.display()))?;
     Ok(format!(
-        "{} --server {} mcp {command}",
+        "{} --server {} {arguments}",
         shell_quote(connect),
         shell_quote(server)
     ))
@@ -325,6 +340,16 @@ fn server_config(program: &Path, server: &str) -> anyhow::Result<Value> {
 }
 
 /// `text` as one word of a shell command.
+#[cfg(windows)]
+fn shell_quote(text: &str) -> String {
+    // The shell is cmd.exe for one agent and bash for another. Both take
+    // this, and Windows takes either slash. A path cannot have a quotation
+    // mark.
+    format!("\"{}\"", text.replace('\\', "/"))
+}
+
+/// `text` as one word of a shell command.
+#[cfg(unix)]
 fn shell_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
@@ -333,6 +358,21 @@ fn shell_quote(text: &str) -> String {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
+    #[test]
+    fn a_command_is_one_that_both_shells_run() {
+        let (connect, home) = (Path::new(r"C:\a b\gage-connect.exe"), Path::new(r"D:\g"));
+        assert_eq!(
+            connect_command(connect, "http://h:1", "headers").unwrap(),
+            r#""C:/a b/gage-connect.exe" --server "http://h:1" mcp headers"#
+        );
+        assert_eq!(
+            codex_headers_command(connect, "http://h:1", Some(home)).unwrap(),
+            r#""C:/a b/gage-connect.exe" --server "http://h:1" --gage-home "D:/g" mcp headers"#
+        );
+    }
+
+    #[cfg(unix)]
     #[test]
     fn claude_code_is_given_a_command_and_no_secret() {
         let config = server_config(Path::new("/opt/my apps/it's"), "http://h:1").unwrap();
@@ -346,6 +386,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn codex_is_given_a_command_and_keeps_its_other_settings() {
         let dir = tempfile::tempdir().unwrap();

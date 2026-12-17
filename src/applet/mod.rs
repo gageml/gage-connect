@@ -1,7 +1,10 @@
 //! The applet in the system tray, which is a program of its own beside this
 //! one. The desktop starts it at login.
 
+#[cfg(unix)]
 mod linux;
+#[cfg(windows)]
+mod windows;
 
 use std::env;
 use std::path::PathBuf;
@@ -12,11 +15,21 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 use gage_connect::state;
 
+#[cfg(unix)]
 pub use linux::{PLACE, install, is_installed, uninstall};
+#[cfg(windows)]
+pub use windows::{PLACE, install, is_installed, uninstall};
 
+#[cfg(unix)]
 use linux::ask_to_end;
+#[cfg(windows)]
+use windows::ask_to_end;
 
-const PROGRAM: &str = "gage-tray";
+pub const PROGRAM: &str = if cfg!(windows) {
+    "gage-tray.exe"
+} else {
+    "gage-tray"
+};
 
 /// Whether the applet can be shown: the program is there, and the desktop
 /// says that it has a place for it.

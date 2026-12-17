@@ -5,19 +5,30 @@
 //! reads what that says of itself from a file, and runs commands of
 //! `gage-connect` for what the user chooses.
 
-#[cfg(target_os = "linux")]
+// Windows would open a console window for it.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+#[cfg(any(target_os = "linux", windows))]
 mod applet;
-#[cfg(target_os = "linux")]
+#[cfg(windows)]
+mod copier;
+#[cfg(any(target_os = "linux", windows))]
 mod system;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod view;
 
 use std::process::ExitCode;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 fn main() -> ExitCode {
-    match std::env::args().nth(1).as_deref() {
+    let mut args = std::env::args().skip(1);
+    let first = args.next();
+    #[cfg(windows)]
+    let first = set_variables(first, args);
+    match first.as_deref() {
         None => exit_code(applet::run()),
+        #[cfg(windows)]
+        Some("--service") => exit_code(copier::run()),
         Some("--version") => {
             println!("gage-tray {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
@@ -37,11 +48,29 @@ fn main() -> ExitCode {
     }
 }
 
+/// Set the variables that come first in the arguments, as `--set NAME=VALUE`.
+/// They are those of the user's shell, which Windows does not give to what it
+/// starts. Returns the argument that follows them.
+#[cfg(windows)]
+fn set_variables(
+    mut first: Option<String>,
+    mut rest: impl Iterator<Item = String>,
+) -> Option<String> {
+    while first.as_deref() == Some("--set") {
+        if let Some((name, value)) = rest.next()?.split_once('=') {
+            // SAFETY: no other thread was started yet
+            unsafe { std::env::set_var(name, value) };
+        }
+        first = rest.next();
+    }
+    first
+}
+
 /// The exit code of `--check` when the desktop has no place for the icon.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 const NO_TRAY: u8 = 2;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 fn exit_code(result: anyhow::Result<()>) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -52,8 +81,8 @@ fn exit_code(result: anyhow::Result<()>) -> ExitCode {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 fn main() -> ExitCode {
-    eprintln!("the applet is for Linux alone so far");
+    eprintln!("the applet is not for this system so far");
     ExitCode::FAILURE
 }

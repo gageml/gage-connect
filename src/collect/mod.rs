@@ -226,7 +226,7 @@ fn root_of(var: &str, dir: &str) -> Option<PathBuf> {
 }
 
 fn in_home(dir: &str) -> Option<PathBuf> {
-    Some(PathBuf::from(env::var_os("HOME")?).join(dir))
+    Some(env::home_dir()?.join(dir))
 }
 
 fn set(var: &str) -> Option<OsString> {
@@ -234,8 +234,8 @@ fn set(var: &str) -> Option<OsString> {
 }
 
 fn expand_home(path: &str) -> PathBuf {
-    match (path.strip_prefix("~/"), env::var_os("HOME")) {
-        (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
+    match (path.strip_prefix("~/"), env::home_dir()) {
+        (Some(rest), Some(home)) => home.join(rest),
         _ => PathBuf::from(path),
     }
 }

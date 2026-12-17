@@ -2,12 +2,12 @@
 //! and prompts, and one outro line that states the outcome.
 
 use std::io::{self, ErrorKind, IsTerminal};
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use cliclack as cli;
 use console::{Term, style};
 
 use crate::error::CliError;
+use crate::stop::Interrupts;
 use crate::style as s;
 
 struct GageTheme;
@@ -83,6 +83,12 @@ impl From<anyhow::Error> for DialogError {
     }
 }
 
+/// True once Ctrl+C was pressed during the dialog. A loop that waits
+/// checks this between steps and stops.
+pub fn interrupted() -> bool {
+    Interrupts::any()
+}
+
 pub fn install_theme() {
     cli::set_theme(GageTheme);
 }
@@ -92,7 +98,7 @@ where
     F: FnOnce() -> Result<DialogResult, DialogError>,
 {
     install_theme();
-    let _sigint = SigintGuard::new();
+    let _interrupts = Interrupts::new();
     cli::intro(style(title).bold()).unwrap();
     handle_result(f())
 }
@@ -126,59 +132,6 @@ fn handle_result(result: Result<DialogResult, DialogError>) -> Result<(), CliErr
             cli::log::error(wrapped).unwrap();
             cli::outro_cancel("Canceled due to errors").unwrap();
             Err(CliError::exit(1))
-        }
-    }
-}
-
-/// RAII guard that routes SIGINT to [`on_sigint`] for its lifetime and
-/// restores the previous disposition on drop. The console crate
-/// detects Ctrl+C as a 0x03 byte in raw mode and then calls
-/// `libc::raise(SIGINT)`; under the default disposition the raised
-/// signal terminates the process before the caller can act on the
-/// `ErrorKind::Interrupted` returned by the prompt.
-struct SigintGuard {
-    prev: libc::sighandler_t,
-}
-
-impl SigintGuard {
-    fn new() -> Self {
-        INTERRUPTED.store(false, Ordering::Relaxed);
-        let handler = on_sigint as extern "C" fn(libc::c_int) as libc::sighandler_t;
-        // SAFETY: on_sigint only touches an atomic and async-signal-safe calls
-        let prev = unsafe { libc::signal(libc::SIGINT, handler) };
-        Self { prev }
-    }
-}
-
-impl Drop for SigintGuard {
-    fn drop(&mut self) {
-        // SAFETY: prev is the disposition signal returned in new
-        unsafe {
-            libc::signal(libc::SIGINT, self.prev);
-        }
-    }
-}
-
-/// Set by the first Ctrl+C a dialog receives.
-static INTERRUPTED: AtomicBool = AtomicBool::new(false);
-
-/// True once Ctrl+C was pressed during the dialog. A loop that waits
-/// checks this between steps and stops.
-pub fn interrupted() -> bool {
-    INTERRUPTED.load(Ordering::Relaxed)
-}
-
-/// The dialog's SIGINT handler. The first Ctrl+C records the request
-/// and returns, so a prompt can surface `ErrorKind::Interrupted` and a
-/// loop can stop. A
-/// second Ctrl+C restores the default disposition and re-raises,
-/// which terminates the process.
-extern "C" fn on_sigint(_: libc::c_int) {
-    if INTERRUPTED.swap(true, Ordering::Relaxed) {
-        // SAFETY: signal and raise are async-signal-safe
-        unsafe {
-            libc::signal(libc::SIGINT, libc::SIG_DFL);
-            libc::raise(libc::SIGINT);
         }
     }
 }

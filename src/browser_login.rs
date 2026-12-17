@@ -11,7 +11,9 @@
 
 use std::env;
 use std::io::{self, Empty};
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
+#[cfg(unix)]
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -34,14 +36,14 @@ const PAUSE_SLICE: Duration = Duration::from_millis(100);
 /// front of the user. Over SSH it would open on the other computer, if at
 /// all.
 pub fn is_available() -> bool {
-    has_screen(cfg!(target_os = "macos"), |name| {
+    has_screen(cfg!(any(target_os = "macos", windows)), |name| {
         env::var_os(name).is_some_and(|value| !value.is_empty())
     })
 }
 
-fn has_screen(is_macos: bool, is_set: impl Fn(&str) -> bool) -> bool {
+fn has_screen(is_always: bool, is_set: impl Fn(&str) -> bool) -> bool {
     let is_remote = is_set("SSH_CONNECTION") || is_set("SSH_TTY");
-    !is_remote && (is_macos || is_set("DISPLAY") || is_set("WAYLAND_DISPLAY"))
+    !is_remote && (is_always || is_set("DISPLAY") || is_set("WAYLAND_DISPLAY"))
 }
 
 /// Have the user log in and approve in the browser. `None` is a refusal by
@@ -63,7 +65,11 @@ pub fn log_in(client: &Client) -> Result<Option<LoggedIn>, DialogError> {
     result
 }
 
+#[cfg(windows)]
+use gage_connect::browser::open;
+
 /// Open `url` in the user's browser.
+#[cfg(unix)]
 fn open(url: &str) -> io::Result<()> {
     let program = if cfg!(target_os = "macos") {
         "open"
