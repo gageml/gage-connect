@@ -96,7 +96,10 @@ pub fn run(client: &Client, args: &RunArgs) -> Result<(), CliError> {
                 is_away = true;
                 wait = (wait * 2).min(MAX_WAIT.max(interval));
             }
-            Err(e) => return Err(anyhow!(e).into()),
+            Err(e) => {
+                screen.restore_cursor();
+                return Err(anyhow!(e).into());
+            }
         }
         thread::sleep(wait);
     }
