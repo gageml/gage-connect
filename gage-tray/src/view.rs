@@ -7,6 +7,8 @@ use gage_connect::state::{Activity, Phase};
 pub struct View {
     pub status: String,
     pub account: String,
+    /// What the item that opens the user's page is called.
+    pub open: String,
     /// The command in the place for pausing, and what it is called.
     pub main: (&'static str, Command),
     pub history: String,
@@ -37,8 +39,9 @@ const ALL: (&str, &str) = ("Everything", "all");
 const DAY: i64 = 24 * 60 * 60;
 
 impl View {
-    /// `login` is the user's, when known, and `now` is in UNIX seconds.
-    pub fn new(activity: Option<&Activity>, login: Option<&str>, now: i64) -> Self {
+    /// `login` is the user's, when known, `server` is the URL of the server,
+    /// and `now` is in UNIX seconds.
+    pub fn new(activity: Option<&Activity>, login: Option<&str>, server: &str, now: i64) -> Self {
         let phase = activity.map(|a| &a.phase);
         let main = match phase {
             Some(Phase::Paused | Phase::Deleted) => ("Resume Copying", Command::Resume),
@@ -64,6 +67,7 @@ impl View {
         Self {
             status: phase.map_or("Gage is not running".to_string(), status),
             account,
+            open: format!("Open {}", host(server)),
             main,
             history: match since.and_then(|since| DateTime::from_timestamp(since, 0)) {
                 Some(since) => {
@@ -86,6 +90,12 @@ impl View {
     pub fn has_items_of(&self, other: &Self) -> bool {
         self.further == other.further && self.agents == other.agents
     }
+}
+
+/// The URL of a server without its scheme.
+fn host(server: &str) -> &str {
+    let host = server.split_once("://").map_or(server, |(_, host)| host);
+    host.trim_end_matches('/')
 }
 
 fn status(phase: &Phase) -> String {
@@ -115,6 +125,8 @@ fn sessions(count: usize) -> String {
 mod tests {
     use super::*;
 
+    const SERVER: &str = "https://gage.io";
+
     fn activity(phase: Phase, since: Option<i64>) -> Activity {
         Activity {
             phase,
@@ -131,7 +143,7 @@ mod tests {
         let now = 1000 * DAY;
         let further = |since| {
             let activity = activity(Phase::Starting, since);
-            let view = View::new(Some(&activity), None, now);
+            let view = View::new(Some(&activity), None, SERVER, now);
             view.further.iter().map(|(_, a)| *a).collect::<Vec<_>>()
         };
         assert_eq!(further(None), [""; 0]);
@@ -142,7 +154,11 @@ mod tests {
 
     #[test]
     fn what_the_user_can_do_follows_from_how_it_stands() {
-        let main = |phase| View::new(Some(&activity(phase, None)), None, 0).main.1;
+        let main = |phase| {
+            View::new(Some(&activity(phase, None)), None, SERVER, 0)
+                .main
+                .1
+        };
         assert_eq!(
             main(Phase::UpToDate {
                 total: 1,
@@ -153,7 +169,14 @@ mod tests {
         assert_eq!(main(Phase::Deleted), Command::Resume);
         assert_eq!(main(Phase::SignedOut), Command::SignIn);
         assert_eq!(main(Phase::Stopped), Command::Start);
-        assert_eq!(View::new(None, None, 0).main.1, Command::Start);
+        assert_eq!(View::new(None, None, SERVER, 0).main.1, Command::Start);
+    }
+
+    #[test]
+    fn the_page_is_called_by_its_server() {
+        let open = |server| View::new(None, None, server, 0).open;
+        assert_eq!(open(SERVER), "Open gage.io");
+        assert_eq!(open("http://localhost:3000/"), "Open localhost:3000");
     }
 
     #[test]

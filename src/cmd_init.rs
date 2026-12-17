@@ -146,20 +146,16 @@ fn keep_running(yes: bool) -> Result<bool, DialogError> {
         show_commands(false)?;
         return Ok(false);
     }
-    let (about, question) = if applet::is_available() {
-        (
-            "Gage can copy new sessions as you work. Its icon shows what is copied. Click it to \
-             pause, change what is copied, delete your data, or quit. It starts when you log in.",
-            format!("Add Gage to your {}?", applet::PLACE),
-        )
+    let question = if applet::is_available() {
+        format!("Add Gage to your {}?", applet::PLACE)
     } else {
-        (
+        cli::log::info(dialog::wrap_text(
+            &term,
             "Gage can copy new sessions as you work, as a service of your user that starts when \
              you log in.",
-            "Install the Gage service?".to_string(),
-        )
+        ))?;
+        "Install the Gage service?".to_string()
     };
-    cli::log::info(dialog::wrap_text(&term, about))?;
     if !yes && !cli::confirm(question).initial_value(true).interact()? {
         show_commands(true)?;
         return Ok(false);
@@ -321,7 +317,7 @@ fn choose_history(
         prompt = prompt.item(
             latest,
             format!(
-                "Latest {LATEST} sessions (back to {})",
+                "Latest {LATEST} sessions (from {})",
                 day(local.fixed_offset())
             ),
             "",

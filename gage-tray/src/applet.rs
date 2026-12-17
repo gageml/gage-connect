@@ -104,9 +104,17 @@ pub fn run() -> anyhow::Result<()> {
 /// What is to be shown now. A file that cannot be read is as good as none.
 fn view() -> View {
     let activity = Activity::load().ok().flatten();
-    let login = Connection::load(&connection::path()).ok().flatten();
-    let login = login.as_ref().map(|c| c.login.as_str());
-    View::new(activity.as_ref(), login, Utc::now().timestamp())
+    let connection = Connection::load(&connection::path()).ok().flatten();
+    let login = connection.as_ref().map(|c| c.login.as_str());
+    let server = connection.as_ref().map_or(DEFAULT_SERVER, server);
+    View::new(activity.as_ref(), login, server, Utc::now().timestamp())
+}
+
+/// The server of a record that has none.
+const DEFAULT_SERVER: &str = "https://gage.io";
+
+fn server(connection: &Connection) -> &str {
+    connection.server.as_deref().unwrap_or(DEFAULT_SERVER)
 }
 
 fn tray(view: &View, items: &Items) -> anyhow::Result<TrayIcon> {
@@ -148,6 +156,7 @@ struct Items {
     menu: Menu,
     status: MenuItem,
     account: MenuItem,
+    open: MenuItem,
     main: MenuItem,
     history: Submenu,
 }
@@ -156,6 +165,7 @@ impl Items {
     fn new(view: &View) -> anyhow::Result<Self> {
         let status = MenuItem::new(&view.status, false, None);
         let account = MenuItem::new(&view.account, false, None);
+        let open = MenuItem::with_id(OPEN, &view.open, true, None);
         let main = MenuItem::with_id(MAIN, view.main.0, true, None);
         let history = Submenu::new(&view.history, !view.further.is_empty());
         for (label, argument) in &view.further {
@@ -177,7 +187,7 @@ impl Items {
             &status,
             &account,
             &PredefinedMenuItem::separator(),
-            &MenuItem::with_id(OPEN, "Open Gage", true, None),
+            &open,
             &main,
             &PredefinedMenuItem::separator(),
             &history,
@@ -191,6 +201,7 @@ impl Items {
             menu,
             status,
             account,
+            open,
             main,
             history,
         })
@@ -199,6 +210,7 @@ impl Items {
     fn set(&self, view: &View) {
         self.status.set_text(&view.status);
         self.account.set_text(&view.account);
+        self.open.set_text(&view.open);
         self.main.set_text(view.main.0);
         self.history.set_text(&view.history);
     }
@@ -275,10 +287,7 @@ fn open() -> anyhow::Result<()> {
     let connection = Connection::load(&connection::path())
         .context("reading the connection record")?
         .context("Gage is not set up. In a terminal, run: gage-connect init")?;
-    let server = connection
-        .server
-        .unwrap_or_else(|| "https://gage.io".to_string());
-    let url = format!("{server}/{}", connection.login);
+    let url = format!("{}/{}", server(&connection), connection.login);
     system::open_url(&url).context("opening the browser")
 }
 
