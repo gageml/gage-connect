@@ -1,10 +1,8 @@
-//! Copying sessions in the terminal during setup, with something to read
-//! while that goes on.
+//! Copying sessions in the terminal during setup, and what the user can ask
+//! an agent afterward.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, anyhow};
 use console::{Term, measure_text_width, style};
@@ -21,15 +19,10 @@ use crate::style::{PROGRESS_CHARS, SPINNER_FRAMES};
 
 /// What the user can ask an agent as it is, with no edit.
 pub const PROMPTS: [&str; 3] = [
-    "Use Gage to find what I left unfinished in this project.",
-    "Use Gage to find the main design decisions in this project over the last two weeks. \
-     For each one, say why we made it and what we rejected.",
-    "Use Gage to compare this project's design docs with my recent sessions. \
-     List what is out of date.",
+    "Review today's work and identify loose ends.",
+    "What was the latest critical design decision I made?",
+    "What's the status of my last session?",
 ];
-
-/// How long each prompt is shown while sessions are copied.
-const PROMPT_TIME: Duration = Duration::from_secs(8);
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Copied {
@@ -105,11 +98,10 @@ pub fn run(
     Ok(Some(copied))
 }
 
-/// The progress and a prompt below it, within the line that the dialog
-/// draws. It is removed when this is dropped.
+/// The progress, within the line that the dialog draws. It is removed when
+/// this is dropped.
 struct Display {
     bar: ProgressBar,
-    is_over: std::sync::Arc<AtomicBool>,
 }
 
 impl Display {
@@ -117,7 +109,7 @@ impl Display {
         let gutter = style("│").cyan().to_string();
         let template = format!(
             "{gutter}\n{gutter}  {{spinner}} Copying sessions  \
-             {{bar:30.white/bright.black}}  {{pos}} of {{len}}\n{{msg}}"
+             {{bar:30.white/bright.black}}  {{pos}} of {{len}}"
         );
         let bar_style = ProgressStyle::with_template(&template)
             .expect("the template should be valid")
@@ -125,35 +117,12 @@ impl Display {
             .tick_strings(&SPINNER_FRAMES);
         let bar = ProgressBar::new(total as u64).with_style(bar_style);
         bar.enable_steady_tick(Duration::from_millis(100));
-        let is_over = std::sync::Arc::new(AtomicBool::new(false));
-        let (shown, over) = (bar.clone(), std::sync::Arc::clone(&is_over));
-        thread::spawn(move || {
-            for prompt in PROMPTS.iter().cycle() {
-                let lines = prompt_box(&[prompt], box_width());
-                let text: String = lines
-                    .iter()
-                    .map(|line| format!("\n{gutter}  {line}"))
-                    .collect();
-                shown.set_message(format!(
-                    "{gutter}\n{gutter}  {}{text}\n{gutter}",
-                    style("You can ask your agent:").dim()
-                ));
-                let until = Instant::now() + PROMPT_TIME;
-                while Instant::now() < until {
-                    if over.load(Ordering::Relaxed) {
-                        return;
-                    }
-                    thread::sleep(Duration::from_millis(100));
-                }
-            }
-        });
-        Self { bar, is_over }
+        Self { bar }
     }
 }
 
 impl Drop for Display {
     fn drop(&mut self) {
-        self.is_over.store(true, Ordering::Relaxed);
         self.bar.finish_and_clear();
     }
 }
@@ -164,9 +133,9 @@ pub fn box_width() -> usize {
     width.saturating_sub(4).clamp(30, 72)
 }
 
-/// `prompts` as they look when typed in a terminal, in a border that is
+/// `prompt` as it looks when typed in a terminal, in a border that is
 /// `width` wide.
-pub fn prompt_box(prompts: &[&str], width: usize) -> Vec<String> {
+pub fn prompt_box(prompt: &str, width: usize) -> Vec<String> {
     let inner = width - 4;
     let border = |left: char, right: char| {
         style(format!("{left}{}{right}", "─".repeat(width - 2)))
@@ -174,18 +143,13 @@ pub fn prompt_box(prompts: &[&str], width: usize) -> Vec<String> {
             .to_string()
     };
     let mut lines = vec![border('╭', '╮')];
-    for (i, prompt) in prompts.iter().enumerate() {
-        if i > 0 {
-            lines.push(row("", inner));
-        }
-        for (n, line) in textwrap::wrap(prompt, inner - 2).iter().enumerate() {
-            let mark = if n == 0 {
-                style(">").cyan().to_string()
-            } else {
-                " ".to_string()
-            };
-            lines.push(row(&format!("{mark} {line}"), inner));
-        }
+    for (n, line) in textwrap::wrap(prompt, inner - 2).iter().enumerate() {
+        let mark = if n == 0 {
+            style(">").cyan().to_string()
+        } else {
+            " ".to_string()
+        };
+        lines.push(row(&format!("{mark} {line}"), inner));
     }
     lines.push(border('╰', '╯'));
     lines
@@ -204,12 +168,14 @@ mod tests {
     #[test]
     fn every_line_of_a_box_is_as_wide() {
         for width in [30, 72] {
-            let lines = prompt_box(&PROMPTS, width);
-            for line in &lines {
-                assert_eq!(measure_text_width(line), width, "{line}");
+            for prompt in PROMPTS {
+                let lines = prompt_box(prompt, width);
+                for line in &lines {
+                    assert_eq!(measure_text_width(line), width, "{line}");
+                }
+                let marks = lines.iter().filter(|line| line.contains('>')).count();
+                assert_eq!(marks, 1);
             }
-            let marks = lines.iter().filter(|line| line.contains('>')).count();
-            assert_eq!(marks, PROMPTS.len());
         }
     }
 }

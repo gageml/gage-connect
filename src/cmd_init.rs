@@ -100,7 +100,11 @@ fn set_up(client: &Client, args: &InitArgs) -> Result<DialogResult, DialogError>
         copy(client, &config, None)?;
     }
 
-    let prompts = first_copy::prompt_box(&first_copy::PROMPTS, first_copy::box_width());
+    let width = first_copy::box_width();
+    let prompts: Vec<_> = first_copy::PROMPTS
+        .iter()
+        .flat_map(|prompt| first_copy::prompt_box(prompt, width))
+        .collect();
     cli::log::info(format!(
         "Start a new session in your coding agent and ask:\n{}",
         prompts.join("\n")
