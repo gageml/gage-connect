@@ -4,6 +4,7 @@ use std::env;
 use std::io;
 use std::process::Stdio;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -104,9 +105,17 @@ pub fn run() -> anyhow::Result<()> {
 /// What is to be shown now. A file that cannot be read is as good as none.
 fn view() -> View {
     let activity = Activity::load().ok().flatten();
-    let login = Connection::load(&connection::path()).ok().flatten();
-    let login = login.as_ref().map(|c| c.login.as_str());
-    View::new(activity.as_ref(), login, Utc::now().timestamp())
+    let connection = Connection::load(&connection::path()).ok().flatten();
+    let login = connection.as_ref().map(|c| c.login.as_str());
+    let server = connection.as_ref().map_or(DEFAULT_SERVER, server);
+    View::new(activity.as_ref(), login, server, Utc::now().timestamp())
+}
+
+/// The server of a record that has none.
+const DEFAULT_SERVER: &str = "https://gage.io";
+
+fn server(connection: &Connection) -> &str {
+    connection.server.as_deref().unwrap_or(DEFAULT_SERVER)
 }
 
 fn tray(view: &View, items: &Items) -> anyhow::Result<TrayIcon> {
@@ -137,6 +146,7 @@ pub const END: &str = "end";
 
 const OPEN: &str = "open";
 const MAIN: &str = "main";
+const LOG_OUT: &str = "log out";
 const DELETE: &str = "delete";
 const QUIT: &str = "quit";
 /// What the id of a choice of history starts with.
@@ -144,10 +154,15 @@ const HISTORY: &str = "history ";
 /// What the id of an agent starts with.
 const AGENT: &str = "agent ";
 
+/// What a click on the icon has the event loop give, on a system where a
+/// click does not open the menu.
+pub const STATUS: &str = "status";
+
 struct Items {
     menu: Menu,
     status: MenuItem,
     account: MenuItem,
+    open: MenuItem,
     main: MenuItem,
     history: Submenu,
 }
@@ -156,6 +171,7 @@ impl Items {
     fn new(view: &View) -> anyhow::Result<Self> {
         let status = MenuItem::new(&view.status, false, None);
         let account = MenuItem::new(&view.account, false, None);
+        let open = MenuItem::with_id(OPEN, &view.open, true, None);
         let main = MenuItem::with_id(MAIN, view.main.0, true, None);
         let history = Submenu::new(&view.history, !view.further.is_empty());
         for (label, argument) in &view.further {
@@ -177,12 +193,19 @@ impl Items {
             &status,
             &account,
             &PredefinedMenuItem::separator(),
-            &MenuItem::with_id(OPEN, "Open Gage", true, None),
+            &open,
             &main,
             &PredefinedMenuItem::separator(),
             &history,
             &agents,
             &PredefinedMenuItem::separator(),
+        ])
+        .context("making the menu")?;
+        if view.is_logged_in {
+            menu.append(&MenuItem::with_id(LOG_OUT, "Log Out", true, None))
+                .context("making the menu")?;
+        }
+        menu.append_items(&[
             &MenuItem::with_id(DELETE, "Delete My Data from Gage…", true, None),
             &MenuItem::with_id(QUIT, "Quit Gage", true, None),
         ])
@@ -191,6 +214,7 @@ impl Items {
             menu,
             status,
             account,
+            open,
             main,
             history,
         })
@@ -199,6 +223,7 @@ impl Items {
     fn set(&self, view: &View) {
         self.status.set_text(&view.status);
         self.account.set_text(&view.account);
+        self.open.set_text(&view.open);
         self.main.set_text(view.main.0);
         self.history.set_text(&view.history);
     }
@@ -213,13 +238,15 @@ fn choose(id: &str) -> anyhow::Result<()> {
         return toggle(name);
     }
     match id {
+        STATUS => show_status(),
         OPEN => open(),
+        LOG_OUT => connect(&["auth", "logout"]),
         DELETE => delete(),
         MAIN => match view().main.1 {
             Command::Pause => connect(&["pause"]),
             Command::Resume => connect(&["resume"]),
             Command::Start => connect(&["start"]),
-            Command::SignIn => connect(&["auth", "login"]),
+            Command::LogIn => connect(&["auth", "login"]),
         },
         _ => Ok(()),
     }
@@ -270,20 +297,46 @@ fn delete() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Whether the status is being looked up or shown.
+static IS_STATUS_SHOWN: AtomicBool = AtomicBool::new(false);
+
+/// Show what `gage-connect status` says. A click while it is shown does
+/// nothing more.
+fn show_status() -> anyhow::Result<()> {
+    if !system::has_dialogs() {
+        return open();
+    }
+    if IS_STATUS_SHOWN.swap(true, Ordering::Relaxed) {
+        return Ok(());
+    }
+    let status = output_of(&["status"]);
+    if let Ok(status) = &status {
+        MessageDialog::new()
+            .set_level(MessageLevel::Info)
+            .set_title("Gage Connect")
+            .set_description(status.trim_end())
+            .show();
+    }
+    IS_STATUS_SHOWN.store(false, Ordering::Relaxed);
+    status.map(|_| ())
+}
+
 /// Open the user's page in the browser.
 fn open() -> anyhow::Result<()> {
     let connection = Connection::load(&connection::path())
         .context("reading the connection record")?
         .context("Gage is not set up. In a terminal, run: gage-connect init")?;
-    let server = connection
-        .server
-        .unwrap_or_else(|| "https://gage.io".to_string());
-    let url = format!("{server}/{}", connection.login);
+    let url = format!("{}/{}", server(&connection), connection.login);
     system::open_url(&url).context("opening the browser")
 }
 
 /// Run a command of `gage-connect`, which is installed beside this program.
 fn connect(arguments: &[&str]) -> anyhow::Result<()> {
+    output_of(arguments).map(|_| ())
+}
+
+/// What a command of `gage-connect` prints.
+fn output_of(arguments: &[&str]) -> anyhow::Result<String> {
     let program = env::current_exe()
         .context("finding this program")?
         .with_file_name(system::CONNECT);
@@ -295,14 +348,14 @@ fn connect(arguments: &[&str]) -> anyhow::Result<()> {
     if !output.status.success() {
         bail!("{}", String::from_utf8_lossy(&output.stderr).trim());
     }
-    Ok(())
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 fn show_error(text: &str) {
     eprintln!("{text}");
     MessageDialog::new()
         .set_level(MessageLevel::Error)
-        .set_title("Gage")
+        .set_title("Gage Connect")
         .set_description(text)
         .show();
 }

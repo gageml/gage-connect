@@ -70,7 +70,7 @@ fn set_up(client: &Client, args: &InitArgs) -> Result<DialogResult, DialogError>
     cli::log::info(format!("{welcome}\n\n{}", privacy.join("\n")))?;
     dialog::confirm_prompt(yes, "Continue?", true)?;
     let login = cmd_auth::ensure_login(client, &args.login)?;
-    cli::log::step(format!("Signed in as {login}"))?;
+    cli::log::step(format!("Logged in as {login}"))?;
 
     config.connect.sources = choose_sources(&config, yes)?;
     config.connect.since = choose_history(&config, yes)?;
@@ -101,7 +101,7 @@ fn set_up(client: &Client, args: &InitArgs) -> Result<DialogResult, DialogError>
     }
 
     let width = first_copy::box_width();
-    let prompts: Vec<_> = first_copy::PROMPTS
+    let prompts: Vec<String> = first_copy::PROMPTS
         .iter()
         .flat_map(|prompt| first_copy::prompt_box(prompt, width))
         .collect();
@@ -150,20 +150,16 @@ fn keep_running(yes: bool) -> Result<bool, DialogError> {
         show_commands(false)?;
         return Ok(false);
     }
-    let (about, question) = if applet::is_available() {
-        (
-            "Gage can copy new sessions as you work. Its icon shows what is copied. Click it to \
-             pause, change what is copied, delete your data, or quit. It starts when you log in.",
-            format!("Add Gage to your {}?", applet::PLACE),
-        )
+    let question = if applet::is_available() {
+        format!("Add Gage to your {}?", applet::PLACE)
     } else {
-        (
+        cli::log::info(dialog::wrap_text(
+            &term,
             "Gage can copy new sessions as you work, as a service of your user that starts when \
              you log in.",
-            "Install the Gage service?".to_string(),
-        )
+        ))?;
+        "Install the Gage service?".to_string()
     };
-    cli::log::info(dialog::wrap_text(&term, about))?;
     if !yes && !cli::confirm(question).initial_value(true).interact()? {
         show_commands(true)?;
         return Ok(false);
@@ -325,7 +321,7 @@ fn choose_history(
         prompt = prompt.item(
             latest,
             format!(
-                "Latest {LATEST} sessions (back to {})",
+                "Latest {LATEST} sessions (from {})",
                 day(local.fixed_offset())
             ),
             "",

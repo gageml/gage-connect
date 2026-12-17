@@ -31,8 +31,8 @@ fn main() -> io::Result<()> {
     }
     winresource::WindowsResource::new()
         .set_icon("../assets/gage.ico")
-        .set("ProductName", "Gage")
-        .set("FileDescription", "Gage")
+        .set("ProductName", "Gage Connect")
+        .set("FileDescription", "Gage Connect")
         .set("CompanyName", "Gage")
         .set("OriginalFilename", "gage-tray.exe")
         .set_manifest(MANIFEST)

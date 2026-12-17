@@ -17,6 +17,10 @@ pub const PLACE: &str = "system tray";
 
 const ICON: &[u8] = include_bytes!("../../assets/gage.png");
 
+/// The icon for the system tray. The desktop gives it the color of its other
+/// icons there.
+const TRAY_ICON: &[u8] = include_bytes!("../../assets/gage-symbolic.svg");
+
 /// Whether the applet starts at login.
 pub fn is_installed() -> bool {
     entries().is_ok_and(|entries| entries.autostart.exists())
@@ -31,6 +35,7 @@ pub fn install() -> anyhow::Result<()> {
         .with_context(|| format!("{} is not UTF-8", program.display()))?;
     let entries = entries()?;
     write(&entries.icon, ICON)?;
+    write(&entries.tray_icon, TRAY_ICON)?;
     let entry = entry(program, &service::variables());
     write(&entries.application, entry.as_bytes())?;
     write(&entries.autostart, entry.as_bytes())?;
@@ -73,7 +78,12 @@ pub fn uninstall() -> anyhow::Result<bool> {
     let was_installed = is_installed();
     stop()?;
     let entries = entries()?;
-    for path in [entries.icon, entries.application, entries.autostart] {
+    for path in [
+        entries.icon,
+        entries.tray_icon,
+        entries.application,
+        entries.autostart,
+    ] {
         match fs::remove_file(&path) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => {
                 return Err(e).with_context(|| format!("removing {}", path.display()));
@@ -86,6 +96,7 @@ pub fn uninstall() -> anyhow::Result<bool> {
 
 struct Entries {
     icon: PathBuf,
+    tray_icon: PathBuf,
     application: PathBuf,
     autostart: PathBuf,
 }
@@ -97,9 +108,12 @@ fn entries() -> anyhow::Result<Entries> {
         _ => home.join(default),
     };
     let data = dir("XDG_DATA_HOME", ".local/share");
+    let icons = data.join("icons/hicolor");
     let config = dir("XDG_CONFIG_HOME", ".config");
     Ok(Entries {
-        icon: data.join("icons/hicolor/256x256/apps/gage.png"),
+        icon: icons.join("256x256/apps/gage.png"),
+        // The applet looks for it here too.
+        tray_icon: icons.join("symbolic/apps/gage-symbolic.svg"),
         application: data.join("applications/gage.desktop"),
         autostart: config.join("autostart/gage.desktop"),
     })
@@ -128,7 +142,7 @@ fn entry(program: &str, variables: &[(&str, String)]) -> String {
     format!(
         "[Desktop Entry]\n\
          Type=Application\n\
-         Name=Gage\n\
+         Name=Gage Connect\n\
          Comment=Search your coding agent sessions\n\
          Exec={command}\n\
          Icon=gage\n\

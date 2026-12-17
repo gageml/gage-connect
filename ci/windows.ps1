@@ -24,7 +24,7 @@ $env:XDG_DATA_HOME = "$work\data"
 $env:GAGE_INSTALL_DIR = "$work\bin"
 $env:GAGE_RELEASES = "$url/releases"
 $connect = "$work\bin\gage-connect.exe"
-$shortcut = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Gage.lnk"
+$shortcut = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Gage Connect.lnk"
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 
 function Step($text) { Write-Host "`n== $text" }
@@ -137,7 +137,7 @@ try {
     Write-Host "The runner has a system tray: $hasTray"
     if ($hasTray) {
         Wait-For 'the icon is shown' { @(Icons).Count -eq 1 }
-        Assert 'it starts at logon' ((Get-ItemProperty $run).Gage -like '*gage-tray.exe*')
+        Assert 'it starts at logon' ((Get-ItemProperty $run).'Gage Connect' -like '*gage-tray.exe*')
         Assert 'it is in the Start menu' (Test-Path $shortcut)
         Start-Sleep 5
         Assert 'it stays' (@(Icons).Count -eq 1)
@@ -202,7 +202,7 @@ try {
     Gage uninstall --yes
     Assert 'the task is gone' (-not (Task))
     Wait-For 'nothing runs' { @(Copiers).Count -eq 0 -and @(Icons).Count -eq 0 }
-    Assert 'it does not start at logon' (-not (Get-ItemProperty $run).Gage)
+    Assert 'it does not start at logon' (-not (Get-ItemProperty $run).'Gage Connect')
     Assert 'it is not in the Start menu' (-not (Test-Path $shortcut))
     Wait-For 'the programs are gone' { -not (Test-Path "$work\bin") }
     Assert 'the Path is as before' ((User-Path) -notcontains "$work\bin")

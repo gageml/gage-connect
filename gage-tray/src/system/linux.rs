@@ -2,14 +2,14 @@
 //! own, so this has no event loop of a desktop.
 
 use std::env;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::{self, RecvTimeoutError};
 
 use anyhow::{Context, bail};
-use tray_icon::{Icon, TrayIconBuilder};
+use tray_icon::{Icon, MouseButton, NativeIcon, TrayIconBuilder, TrayIconEvent};
 
-use crate::applet::{Applet, LOOK, Next};
+use crate::applet::{Applet, LOOK, Next, STATUS};
 
 /// The program that does the work, beside this one.
 pub const CONNECT: &str = "gage-connect";
@@ -17,7 +17,30 @@ pub const CONNECT: &str = "gage-connect";
 pub const ICON: &[u8] = include_bytes!("../../../assets/gage.png");
 
 pub fn with_icon(builder: TrayIconBuilder, icon: Icon) -> TrayIconBuilder {
-    builder.with_icon(icon).with_title("Gage")
+    let builder = builder.with_title("Gage Connect");
+    if is_icon_installed() {
+        builder.with_native_icon(NativeIcon::from_name(SYMBOLIC))
+    } else {
+        builder.with_icon(icon)
+    }
+}
+
+/// The icon by its name in the icon theme, which a desktop gives the color
+/// of its other icons.
+const SYMBOLIC: &str = "gage-symbolic";
+
+/// Whether setup put the icon where a desktop looks for it. A desktop shows
+/// nothing for a name that it does not find.
+fn is_icon_installed() -> bool {
+    let data = match env::var_os("XDG_DATA_HOME").map(PathBuf::from) {
+        Some(dir) if dir.is_absolute() => dir,
+        _ => match env::home_dir() {
+            Some(home) => home.join(".local/share"),
+            None => return false,
+        },
+    };
+    data.join(format!("icons/hicolor/symbolic/apps/{SYMBOLIC}.svg"))
+        .is_file()
 }
 
 /// Whether the desktop has a system tray. Every desktop that shows icons of
@@ -46,6 +69,19 @@ pub fn has_tray() -> anyhow::Result<bool> {
 /// Show the applet until it ends.
 pub fn run() -> anyhow::Result<()> {
     let (send, chosen) = mpsc::channel();
+    // The desktop opens the menu on a right click, and leaves a left click
+    // to the program.
+    let clicked = send.clone();
+    TrayIconEvent::set_event_handler(Some(move |event| {
+        if let TrayIconEvent::Click {
+            button: MouseButton::Left,
+            ..
+        } = event
+        {
+            // Fails only when the applet ends.
+            drop(clicked.send(STATUS.to_string()));
+        }
+    }));
     let mut applet = Applet::show(move |id| {
         // Fails only when the applet ends.
         drop(send.send(id));
