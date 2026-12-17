@@ -4,6 +4,7 @@ use std::env;
 use std::io;
 use std::process::Stdio;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -153,6 +154,10 @@ const HISTORY: &str = "history ";
 /// What the id of an agent starts with.
 const AGENT: &str = "agent ";
 
+/// What a click on the icon has the event loop give, on a system where a
+/// click does not open the menu.
+pub const STATUS: &str = "status";
+
 struct Items {
     menu: Menu,
     status: MenuItem,
@@ -233,6 +238,7 @@ fn choose(id: &str) -> anyhow::Result<()> {
         return toggle(name);
     }
     match id {
+        STATUS => show_status(),
         OPEN => open(),
         LOG_OUT => connect(&["auth", "logout"]),
         DELETE => delete(),
@@ -291,6 +297,30 @@ fn delete() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Whether the status is being looked up or shown.
+static IS_STATUS_SHOWN: AtomicBool = AtomicBool::new(false);
+
+/// Show what `gage-connect status` says. A click while it is shown does
+/// nothing more.
+fn show_status() -> anyhow::Result<()> {
+    if !system::has_dialogs() {
+        return open();
+    }
+    if IS_STATUS_SHOWN.swap(true, Ordering::Relaxed) {
+        return Ok(());
+    }
+    let status = output_of(&["status"]);
+    if let Ok(status) = &status {
+        MessageDialog::new()
+            .set_level(MessageLevel::Info)
+            .set_title("Gage Connect")
+            .set_description(status.trim_end())
+            .show();
+    }
+    IS_STATUS_SHOWN.store(false, Ordering::Relaxed);
+    status.map(|_| ())
+}
+
 /// Open the user's page in the browser.
 fn open() -> anyhow::Result<()> {
     let connection = Connection::load(&connection::path())
@@ -302,6 +332,11 @@ fn open() -> anyhow::Result<()> {
 
 /// Run a command of `gage-connect`, which is installed beside this program.
 fn connect(arguments: &[&str]) -> anyhow::Result<()> {
+    output_of(arguments).map(|_| ())
+}
+
+/// What a command of `gage-connect` prints.
+fn output_of(arguments: &[&str]) -> anyhow::Result<String> {
     let program = env::current_exe()
         .context("finding this program")?
         .with_file_name(system::CONNECT);
@@ -313,7 +348,7 @@ fn connect(arguments: &[&str]) -> anyhow::Result<()> {
     if !output.status.success() {
         bail!("{}", String::from_utf8_lossy(&output.stderr).trim());
     }
-    Ok(())
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 fn show_error(text: &str) {
