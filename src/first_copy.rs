@@ -1,10 +1,8 @@
-//! Copying sessions in the terminal during setup, with something to read
-//! while that goes on.
+//! Copying sessions in the terminal during setup, and what the user can ask
+//! an agent afterward.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, anyhow};
 use console::{Term, measure_text_width, style};
@@ -21,15 +19,10 @@ use crate::style::{PROGRESS_CHARS, SPINNER_FRAMES};
 
 /// What the user can ask an agent as it is, with no edit.
 pub const PROMPTS: [&str; 3] = [
-    "Use Gage to find what I left unfinished in this project.",
-    "Use Gage to find the main design decisions in this project over the last two weeks. \
-     For each one, say why we made it and what we rejected.",
-    "Use Gage to compare this project's design docs with my recent sessions. \
-     List what is out of date.",
+    "Review today's work and identify loose ends.",
+    "What was the latest critical design decision I made?",
+    "What's the status of my last session?",
 ];
-
-/// How long each prompt is shown while sessions are copied.
-const PROMPT_TIME: Duration = Duration::from_secs(8);
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Copied {
@@ -105,11 +98,10 @@ pub fn run(
     Ok(Some(copied))
 }
 
-/// The progress and a prompt below it, within the line that the dialog
-/// draws. It is removed when this is dropped.
+/// The progress, within the line that the dialog draws. It is removed when
+/// this is dropped.
 struct Display {
     bar: ProgressBar,
-    is_over: std::sync::Arc<AtomicBool>,
 }
 
 impl Display {
@@ -117,7 +109,7 @@ impl Display {
         let gutter = style("│").cyan().to_string();
         let template = format!(
             "{gutter}\n{gutter}  {{spinner}} Copying sessions  \
-             {{bar:30.white/bright.black}}  {{pos}} of {{len}}\n{{msg}}"
+             {{bar:30.white/bright.black}}  {{pos}} of {{len}}"
         );
         let bar_style = ProgressStyle::with_template(&template)
             .expect("the template should be valid")
@@ -125,35 +117,12 @@ impl Display {
             .tick_strings(&SPINNER_FRAMES);
         let bar = ProgressBar::new(total as u64).with_style(bar_style);
         bar.enable_steady_tick(Duration::from_millis(100));
-        let is_over = std::sync::Arc::new(AtomicBool::new(false));
-        let (shown, over) = (bar.clone(), std::sync::Arc::clone(&is_over));
-        thread::spawn(move || {
-            for prompt in PROMPTS.iter().cycle() {
-                let lines = prompt_box(prompt, box_width());
-                let text: String = lines
-                    .iter()
-                    .map(|line| format!("\n{gutter}  {line}"))
-                    .collect();
-                shown.set_message(format!(
-                    "{gutter}\n{gutter}  {}{text}\n{gutter}",
-                    style("You can ask your agent:").dim()
-                ));
-                let until = Instant::now() + PROMPT_TIME;
-                while Instant::now() < until {
-                    if over.load(Ordering::Relaxed) {
-                        return;
-                    }
-                    thread::sleep(Duration::from_millis(100));
-                }
-            }
-        });
-        Self { bar, is_over }
+        Self { bar }
     }
 }
 
 impl Drop for Display {
     fn drop(&mut self) {
-        self.is_over.store(true, Ordering::Relaxed);
         self.bar.finish_and_clear();
     }
 }
