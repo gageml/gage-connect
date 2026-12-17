@@ -437,6 +437,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn pi_is_given_a_command_and_no_secret() {
         let args = pi_args(Path::new("/opt/gage-connect"), "http://h:1").unwrap();
