@@ -1,22 +1,28 @@
-set positional-arguments
+set positional-arguments := true
 
 # The main directory: the checkout that holds `.git`. A change is made
 # in a git worktree under its .claude/worktrees.
+
 main := `dirname "$(git rev-parse --path-format=absolute --git-common-dir)"`
 
 # Every worktree builds into the main directory's target, so a new
 # worktree reuses what is already compiled.
+
 export CARGO_TARGET_DIR := main / "target"
 
 # Show this help and exit
 help:
     @just -l --unsorted
 
-# Build gage-connect and the applet
+# Build for debug
 build:
     cargo build --locked --workspace
 
-# Run gage-connect with the given arguments
+# Build for release
+release:
+    cargo build --locked --workspace --release
+
+# Run gage-connect (debug)
 run *args:
     @cargo run --quiet --locked -- "$@"
 
@@ -24,7 +30,7 @@ run *args:
 test:
     cargo test --locked --workspace
 
-# Full verification gate for the current directory: clippy, fmt, tests
+# Verification gate (clippy, fmt, tests)
 check:
     cargo clippy --locked --workspace --all-targets -- -D warnings
     cargo fmt --all --check
@@ -34,7 +40,8 @@ check:
 # current main, and creates the worktree .claude/worktrees/<topic> on a
 # new branch <topic>.
 #
-# Start a change in .claude/worktrees/<topic>
+
+# Start work in .claude/worktrees/<topic>
 work-start topic: (_topic topic)
     #!/usr/bin/env bash
     set -euo pipefail
@@ -49,7 +56,8 @@ work-start topic: (_topic topic)
 # merged. It stops at the first step that fails. Run it again to go on
 # from there, without a message when there is nothing left to commit.
 #
-# Take the topic's change from the worktree to main
+
+# Apply work from worktree to main
 work-ship topic message="": (_topic topic)
     #!/usr/bin/env bash
     set -euo pipefail
@@ -72,7 +80,8 @@ work-ship topic message="": (_topic topic)
 
 # The worktree must have no uncommitted changes.
 #
-# Check the topic's worktree and push its branch
+
+# Check worktree and push its branch
 work-push topic: (_topic topic)
     #!/usr/bin/env bash
     set -euo pipefail
@@ -87,7 +96,8 @@ work-push topic: (_topic topic)
 # Arguments after the topic go to `gh pr create`. With none, the title
 # and body come from the commits.
 #
-# Open the topic's pull request and wait for its checks
+
+# Open work pull request and wait for its checks
 work-pr topic *args: (_topic topic)
     #!/usr/bin/env bash
     set -euo pipefail
@@ -98,7 +108,7 @@ work-pr topic *args: (_topic topic)
     gh pr create --base main --head "$topic" "$@"
     just work-checks "$topic"
 
-# Wait for the checks of the topic's pull request and print its URL
+# Wait for PR checks and print its URL
 work-checks topic: (_topic topic)
     #!/usr/bin/env bash
     set -euo pipefail
@@ -112,7 +122,7 @@ work-checks topic: (_topic topic)
     gh pr checks "$1" --watch --interval 10
     gh pr view "$1" --json url --jq .url
 
-# Show the review comments on a pull request: conversation and inline
+# Show PR review comments (conversation and inline)
 work-comments number:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -121,7 +131,7 @@ work-comments number:
     gh api "repos/{owner}/{repo}/pulls/$1/comments" \
         --jq '.[] | "\(.path):\(.line // .original_line) \(.user.login): \(.body)"'
 
-# Squash-merge the topic's pull request and finish the change
+# Squash-merge PR and finish the work
 work-merge topic: (_topic topic)
     #!/usr/bin/env bash
     set -euo pipefail
@@ -133,7 +143,8 @@ work-merge topic: (_topic topic)
 # the local main branch to current main. Refuses when no pull request
 # with this head is merged, or when the worktree has uncommitted changes.
 #
-# Finish a merged change and remove its worktree
+
+# Finish merged change and remove its worktree
 work-finish topic: (_topic topic)
     #!/usr/bin/env bash
     set -euo pipefail
@@ -151,10 +162,10 @@ work-finish topic: (_topic topic)
     git checkout --quiet --detach origin/main
     git fetch --quiet . origin/main:main
 
-# List the worktrees and the open pull requests
+# List the worktrees and open PRs
 work-list:
     @cd "{{ main }}" && git worktree list && gh pr list
 
-# A topic names a branch and a directory, so it is a plain slug
+# Topic slug
 _topic topic:
     @echo "$1" | grep -Eqx '[a-z0-9][a-z0-9-]*' || { echo "topic must be lowercase letters, digits, and hyphens: $1" >&2; exit 1; }
