@@ -1,10 +1,9 @@
-//! The icon, its menu, and the commands.
+//! The icon, its menu, and the commands, which are the same on every system.
 
 use std::env;
 use std::io;
-use std::process::{self, ExitCode, Stdio};
+use std::process::Stdio;
 use std::sync::Arc;
-use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::Duration;
 
@@ -16,71 +15,77 @@ use rfd::{MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
+use crate::system;
 use crate::view::{Command, View};
 
-/// The exit code of `--check` when the desktop has no place for the icon.
-const NO_TRAY: u8 = 2;
-
 /// How often it is looked how the copying stands.
-const LOOK: Duration = Duration::from_secs(1);
+pub const LOOK: Duration = Duration::from_secs(1);
 
-const ICON: &[u8] = include_bytes!("../../assets/gage.png");
+/// The icon with its menu, as it is shown.
+pub struct Applet {
+    tray: TrayIcon,
+    items: Items,
+    shown: View,
+}
 
-pub fn main() -> ExitCode {
-    match env::args().nth(1).as_deref() {
-        None => {}
-        Some("--version") => {
-            println!("gage-tray {}", env!("CARGO_PKG_VERSION"));
-            return ExitCode::SUCCESS;
-        }
-        Some("--check") => {
-            return match has_tray() {
-                Ok(true) => ExitCode::SUCCESS,
-                Ok(false) => ExitCode::from(NO_TRAY),
-                Err(e) => {
-                    eprintln!("{e:#}");
-                    ExitCode::from(NO_TRAY)
-                }
-            };
-        }
-        Some(other) => {
-            eprintln!("unknown argument {other:?}. There are --check and --version");
-            return ExitCode::from(1);
-        }
+/// Whether the applet goes on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Next {
+    GoOn,
+    End,
+}
+
+impl Applet {
+    /// Show the icon. On macOS this has to be on the main thread, once its
+    /// event loop runs.
+    ///
+    /// `send` is given the id of each item that the user chooses, on some
+    /// thread. The event loop then calls `choose` with it.
+    pub fn show(send: impl Fn(String) + Send + Sync + 'static) -> anyhow::Result<Self> {
+        MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| send(event.id.0))));
+        let shown = view();
+        let items = Items::new(&shown)?;
+        let tray = tray(&shown, &items)?;
+        Ok(Self { tray, items, shown })
     }
-    match run() {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
-            eprintln!("{e:#}");
-            ExitCode::FAILURE
+
+    /// Show what has changed. The event loop calls this every `LOOK`.
+    pub fn tick(&mut self) -> anyhow::Result<()> {
+        let now = view();
+        if now == self.shown {
+            return Ok(());
         }
+        if now.has_items_of(&self.shown) {
+            self.items.set(&now);
+        } else {
+            self.items = Items::new(&now)?;
+            self.tray.set_menu(Some(Box::new(self.items.menu.clone())));
+        }
+        self.tray
+            .set_tooltip(Some(&now.status))
+            .context("changing the icon")?;
+        self.shown = now;
+        Ok(())
+    }
+
+    /// Do what the item with this id is for.
+    pub fn choose(&self, id: String) -> anyhow::Result<Next> {
+        if id == QUIT {
+            connect(&["stop-service"])?;
+            return Ok(Next::End);
+        }
+        // A dialog or a login takes long, and the icon must go on.
+        thread::spawn(move || {
+            if let Err(e) = choose(&id) {
+                show_error(&format!("{e:#}"));
+            }
+        });
+        Ok(Next::GoOn)
     }
 }
 
-/// Whether the desktop has a system tray. Every desktop that shows icons of
-/// the StatusNotifierItem kind says so at the same address, so there is no
-/// need to know which desktop it is.
-fn has_tray() -> anyhow::Result<bool> {
-    pollster::block_on(async {
-        let connection = zbus::Connection::session()
-            .await
-            .context("connecting to D-Bus")?;
-        let watcher = zbus::Proxy::new(
-            &connection,
-            "org.kde.StatusNotifierWatcher",
-            "/StatusNotifierWatcher",
-            "org.kde.StatusNotifierWatcher",
-        )
-        .await
-        .context("asking for the system tray")?;
-        watcher
-            .get_property("IsStatusNotifierHostRegistered")
-            .await
-            .context("there is no system tray")
-    })
-}
-
-fn run() -> anyhow::Result<()> {
+/// Show the applet until the user quits it.
+pub fn run() -> anyhow::Result<()> {
     let Some(_lock) = state::lock_applet().context("looking for another applet")? else {
         // As when the user opens Gage from the applications.
         return open();
@@ -90,43 +95,7 @@ fn run() -> anyhow::Result<()> {
     if let Err(e) = connect(&["start"]) {
         eprintln!("{e:#}");
     }
-    let (send, events) = mpsc::channel();
-    MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
-        // Fails only when the applet ends.
-        drop(send.send(event.id.0));
-    })));
-    let mut shown = view();
-    let mut items = Items::new(&shown)?;
-    let tray = tray(&shown, &items)?;
-    loop {
-        match events.recv_timeout(LOOK) {
-            Ok(id) if id == QUIT => {
-                connect(&["stop-service"])?;
-                return Ok(());
-            }
-            // A dialog or a login takes long, and the icon must go on.
-            Ok(id) => drop(thread::spawn(move || {
-                if let Err(e) = choose(&id) {
-                    show_error(&format!("{e:#}"));
-                }
-            })),
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => bail!("the menu ended"),
-        }
-        let now = view();
-        if now == shown {
-            continue;
-        }
-        if now.has_items_of(&shown) {
-            items.set(&now);
-        } else {
-            items = Items::new(&now)?;
-            tray.set_menu(Some(Box::new(items.menu.clone())));
-        }
-        tray.set_tooltip(Some(&now.status))
-            .context("changing the icon")?;
-        shown = now;
-    }
+    system::run()
 }
 
 /// What is to be shown now. A file that cannot be read is as good as none.
@@ -138,18 +107,16 @@ fn view() -> View {
 }
 
 fn tray(view: &View, items: &Items) -> anyhow::Result<TrayIcon> {
-    TrayIconBuilder::new()
+    let builder = TrayIconBuilder::new()
         .with_id("gage")
-        .with_title("Gage")
         .with_tooltip(&view.status)
-        .with_icon(icon()?)
-        .with_menu(Box::new(items.menu.clone()))
-        .build()
-        .context("adding the icon to the system tray")
+        .with_menu(Box::new(items.menu.clone()));
+    let builder = system::with_icon(builder, icon()?);
+    builder.build().context("showing the icon")
 }
 
 fn icon() -> anyhow::Result<Icon> {
-    let mut reader = png::Decoder::new(io::Cursor::new(ICON))
+    let mut reader = png::Decoder::new(io::Cursor::new(system::ICON))
         .read_info()
         .context("reading the icon")?;
     let size = reader
@@ -266,16 +233,8 @@ fn toggle(name: &str) -> anyhow::Result<()> {
     connect(&arguments)
 }
 
-/// The program that shows dialogs. Most desktops have it.
-const DIALOGS: &str = "zenity";
-
-fn has_dialogs() -> bool {
-    env::var_os("PATH")
-        .is_some_and(|path| env::split_paths(&path).any(|dir| dir.join(DIALOGS).is_file()))
-}
-
 fn delete() -> anyhow::Result<()> {
-    if !has_dialogs() {
+    if !system::has_dialogs() {
         // The page has the same choice, and asks too.
         return open();
     }
@@ -313,22 +272,15 @@ fn open() -> anyhow::Result<()> {
         .server
         .unwrap_or_else(|| "https://gage.io".to_string());
     let url = format!("{server}/{}", connection.login);
-    let status = process::Command::new("xdg-open")
-        .arg(url)
-        .status()
-        .context("opening the browser")?;
-    if !status.success() {
-        bail!("the browser did not open");
-    }
-    Ok(())
+    system::open_url(&url).context("opening the browser")
 }
 
 /// Run a command of `gage-connect`, which is installed beside this program.
 fn connect(arguments: &[&str]) -> anyhow::Result<()> {
     let program = env::current_exe()
         .context("finding this program")?
-        .with_file_name("gage-connect");
-    let output = process::Command::new(&program)
+        .with_file_name(system::CONNECT);
+    let output = system::command(&program)
         .args(arguments)
         .stdin(Stdio::null())
         .output()

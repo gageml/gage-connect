@@ -1,0 +1,85 @@
+//! The desktops of Linux. The icon is shown over D-Bus by a thread of its
+//! own, so this has no event loop of a desktop.
+
+use std::env;
+use std::path::Path;
+use std::process::Command;
+use std::sync::mpsc::{self, RecvTimeoutError};
+
+use anyhow::{Context, bail};
+use tray_icon::{Icon, TrayIconBuilder};
+
+use crate::applet::{Applet, LOOK, Next};
+
+/// The program that does the work, beside this one.
+pub const CONNECT: &str = "gage-connect";
+
+pub const ICON: &[u8] = include_bytes!("../../../assets/gage.png");
+
+pub fn with_icon(builder: TrayIconBuilder, icon: Icon) -> TrayIconBuilder {
+    builder.with_icon(icon).with_title("Gage")
+}
+
+/// Whether the desktop has a system tray. Every desktop that shows icons of
+/// the StatusNotifierItem kind says so at the same address, so there is no
+/// need to know which desktop it is.
+pub fn has_tray() -> anyhow::Result<bool> {
+    pollster::block_on(async {
+        let connection = zbus::Connection::session()
+            .await
+            .context("connecting to D-Bus")?;
+        let watcher = zbus::Proxy::new(
+            &connection,
+            "org.kde.StatusNotifierWatcher",
+            "/StatusNotifierWatcher",
+            "org.kde.StatusNotifierWatcher",
+        )
+        .await
+        .context("asking for the system tray")?;
+        watcher
+            .get_property("IsStatusNotifierHostRegistered")
+            .await
+            .context("there is no system tray")
+    })
+}
+
+/// Show the applet until it ends.
+pub fn run() -> anyhow::Result<()> {
+    let (send, chosen) = mpsc::channel();
+    let mut applet = Applet::show(move |id| {
+        // Fails only when the applet ends.
+        drop(send.send(id));
+    })?;
+    loop {
+        match chosen.recv_timeout(LOOK) {
+            Ok(id) => {
+                if applet.choose(id)? == Next::End {
+                    return Ok(());
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => bail!("the menu ended"),
+        }
+        applet.tick()?;
+    }
+}
+
+pub fn command(program: &Path) -> Command {
+    Command::new(program)
+}
+
+pub fn open_url(url: &str) -> anyhow::Result<()> {
+    let status = Command::new("xdg-open").arg(url).status()?;
+    if !status.success() {
+        bail!("the browser did not open");
+    }
+    Ok(())
+}
+
+/// The program that shows dialogs. Most desktops have it.
+const DIALOGS: &str = "zenity";
+
+pub fn has_dialogs() -> bool {
+    env::var_os("PATH")
+        .is_some_and(|path| env::split_paths(&path).any(|dir| dir.join(DIALOGS).is_file()))
+}

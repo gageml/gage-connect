@@ -19,10 +19,15 @@ chrono = "0.4"
 gage-connect = { path = ".." }
 png = "0.18"
 
-# The applet is for Linux alone so far. Its backend talks to the desktop over
+# The backend of Linux talks to the desktop over
 # D-Bus, so neither the build nor the program needs GTK.
 [target.'cfg(target_os = "linux")'.dependencies]
 pollster = "0.4"
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
 zbus = { version = "6", default-features = false, features = ["default-rt", "proxy"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+rfd = { version = "0.18", default-features = false }
+tao = { version = "0.38", default-features = false }
+tray-icon = { version = "0.28", default-features = false }

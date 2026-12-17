@@ -9,7 +9,9 @@
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, TryLockError};
+use std::mem;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -78,6 +80,7 @@ pub fn run(client: &Client, args: &RunArgs) -> Result<(), CliError> {
     let screen = Screen::new();
     let stopping = screen.clone();
     stop::on_signal(move || {
+        let reporting = REPORTING.lock().unwrap();
         if let Ok(Some(activity)) = Activity::load() {
             let stopped = Activity {
                 phase: Phase::Stopped,
@@ -86,6 +89,9 @@ pub fn run(client: &Client, args: &RunArgs) -> Result<(), CliError> {
             // The process ends either way.
             drop(stopped.save());
         }
+        // The copying goes on until the process ends, and must not say
+        // anything after this.
+        mem::forget(reporting);
         stopping.stop();
     })
     .context("preparing to be stopped")?;
@@ -167,19 +173,22 @@ fn wait_for(time: Duration, wishes: &Wishes) -> bool {
     }
 }
 
+/// Held while it is saved how the copying stands.
+static REPORTING: Mutex<()> = Mutex::new(());
+
 /// Save how the copying stands, for the applet to show.
 fn report(client: &Client, wishes: &Wishes, phase: Phase) -> anyhow::Result<()> {
     let config = wishes.config.clone().unwrap_or_default();
-    Activity {
+    let activity = Activity {
         phase,
         version: release::INSTALLED.to_string(),
         server: client.server().to_string(),
         site: config.site().unwrap_or_default(),
         agents: agents(&config),
         since: config.connect.since.map(|since| since.timestamp()),
-    }
-    .save()
-    .context("saving how the copying stands")
+    };
+    let _reporting = REPORTING.lock().unwrap();
+    activity.save().context("saving how the copying stands")
 }
 
 /// The sources that have sessions, chosen or not.

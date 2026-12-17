@@ -1,5 +1,4 @@
-//! The applet in the system tray, which is a program of its own beside this
-//! one. The desktop starts it at login.
+//! The applet on a desktop of Linux, through files that desktops read.
 
 use std::env;
 use std::fs;
@@ -8,28 +7,15 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use anyhow::{Context, bail};
-use gage_connect::state;
+use anyhow::Context;
 
+use super::{program, stop};
 use crate::service;
 
-const PROGRAM: &str = "gage-tray";
+/// What users of the system call the place of the icon.
+pub const PLACE: &str = "system tray";
 
-const ICON: &[u8] = include_bytes!("../assets/gage.png");
-
-/// Whether the applet can be shown: the program is there, and the desktop
-/// says that it has a place for it.
-pub fn is_available() -> bool {
-    let Ok(program) = program() else { return false };
-    program.is_file()
-        && Command::new(program)
-            .arg("--check")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success())
-}
+const ICON: &[u8] = include_bytes!("../../assets/gage.png");
 
 /// Whether the applet starts at login.
 pub fn is_installed() -> bool {
@@ -72,27 +58,13 @@ pub fn start() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// End the applet that is shown, if there is one.
-pub fn stop() -> anyhow::Result<()> {
-    let Some(pid) = state::applet_pid().context("looking for the applet")? else {
-        return Ok(());
-    };
+pub fn ask_to_end(pid: i32) -> io::Result<()> {
     // SAFETY: kill has no memory effects. The applet holds the lock that its
     // pid is in, so the pid is its own.
-    if unsafe { libc::kill(pid, libc::SIGTERM) } == -1 {
-        bail!("ending the applet: {}", io::Error::last_os_error());
+    match unsafe { libc::kill(pid, libc::SIGTERM) } {
+        -1 => Err(io::Error::last_os_error()),
+        _ => Ok(()),
     }
-    // The next one needs the lock.
-    for _ in 0..50 {
-        if state::applet_pid()
-            .context("looking for the applet")?
-            .is_none()
-        {
-            return Ok(());
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
-    bail!("the applet did not end")
 }
 
 /// End the applet and remove it from the desktop. Returns whether it was
@@ -110,12 +82,6 @@ pub fn uninstall() -> anyhow::Result<bool> {
         }
     }
     Ok(was_installed)
-}
-
-/// The program, which is installed with this one.
-pub fn program() -> anyhow::Result<PathBuf> {
-    let connect = env::current_exe().context("finding this program")?;
-    Ok(connect.with_file_name(PROGRAM))
 }
 
 struct Entries {

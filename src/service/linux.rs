@@ -1,8 +1,5 @@
-//! The background service: the `run` command, kept running by the service
-//! manager of the operating system for this user alone. That is systemd on
-//! Linux and launchd on macOS.
+//! The service as a unit of systemd.
 
-use std::env;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -12,33 +9,15 @@ use service_manager::{
     ServiceStatus, ServiceStatusCtx, ServiceStopCtx, ServiceUninstallCtx,
 };
 
-/// launchd knows the service by this name, and systemd by the last two
-/// parts of it, as `gage-connect.service`.
+use super::{State, variables};
+
+/// systemd knows the service by the last two parts of this name, as
+/// `gage-connect.service`.
 const LABEL: &str = "io.gage.connect";
-
-/// What the user can have set to say where things are. The service manager
-/// does not run the user's shell, so the service is given what is set now.
-const VARIABLES: [&str; 5] = [
-    "GAGE_HOME",
-    "CLAUDE_CONFIG_DIR",
-    "CODEX_HOME",
-    "PI_CODING_AGENT_DIR",
-    "XDG_DATA_HOME",
-];
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum State {
-    NotInstalled,
-    Stopped,
-    Running,
-}
 
 /// Whether this user has a service manager that runs. A container often has
 /// none.
 pub fn is_available() -> bool {
-    if cfg!(target_os = "macos") {
-        return true;
-    }
     Command::new("systemctl")
         .args(["--user", "show-environment"])
         .stdin(Stdio::null())
@@ -66,18 +45,13 @@ pub fn install(program: &Path) -> anyhow::Result<()> {
     let program = program
         .to_str()
         .with_context(|| format!("{} is not UTF-8", program.display()))?;
-    let contents = if cfg!(target_os = "macos") {
-        plist(program, &variables)
-    } else {
-        unit(program, &variables)
-    };
     let manager = manager()?;
     manager
         .install(ServiceInstallCtx {
             label: label()?,
             program: PathBuf::from(program),
             args: Vec::new(),
-            contents: Some(contents),
+            contents: Some(unit(program, &variables)),
             username: None,
             working_directory: None,
             environment: None,
@@ -86,18 +60,10 @@ pub fn install(program: &Path) -> anyhow::Result<()> {
         })
         .context("installing the service")?;
     // One that runs is the program as it was before.
-    if cfg!(target_os = "linux") && state()? == State::Running {
+    if state()? == State::Running {
         stop()?;
     }
     start()
-}
-
-/// Those of the variables that are set, with their values.
-pub fn variables() -> Vec<(&'static str, String)> {
-    VARIABLES
-        .iter()
-        .filter_map(|name| Some((*name, env::var(name).ok().filter(|v| !v.is_empty())?)))
-        .collect()
 }
 
 pub fn start() -> anyhow::Result<()> {
@@ -174,62 +140,6 @@ fn unit_quote(text: &str) -> String {
     format!("\"{text}\"")
 }
 
-/// The launchd agent. It is not started again when it ends as it was asked
-/// to.
-fn plist(program: &str, variables: &[(&str, String)]) -> String {
-    let variables: String = variables
-        .iter()
-        .map(|(name, value)| {
-            format!(
-                "    <key>{name}</key>\n    <string>{}</string>\n",
-                xml(value)
-            )
-        })
-        .collect();
-    let log = gage_connect::connection::path().with_file_name("connect.log");
-    let log = xml(&log.to_string_lossy());
-    format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key>
-  <string>{LABEL}</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>{}</string>
-    <string>run</string>
-    <string>--service</string>
-  </array>
-  <key>EnvironmentVariables</key>
-  <dict>
-{variables}  </dict>
-  <key>RunAtLoad</key>
-  <true/>
-  <key>KeepAlive</key>
-  <dict>
-    <key>SuccessfulExit</key>
-    <false/>
-  </dict>
-  <key>ProcessType</key>
-  <string>Background</string>
-  <key>StandardOutPath</key>
-  <string>{log}</string>
-  <key>StandardErrorPath</key>
-  <string>{log}</string>
-</dict>
-</plist>
-"#,
-        xml(program)
-    )
-}
-
-fn xml(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -244,12 +154,6 @@ mod tests {
         assert!(unit.lines().any(|line| line == start), "{unit}");
         let home = r#"Environment="GAGE_HOME=/srv/50%% off""#;
         assert!(unit.lines().any(|line| line == home), "{unit}");
-    }
-
-    #[test]
-    fn an_agent_of_launchd_is_escaped() {
-        let plist = plist("/Users/a&b/gage-connect", &[]);
-        assert!(plist.contains("<string>/Users/a&amp;b/gage-connect</string>"));
     }
 
     #[test]

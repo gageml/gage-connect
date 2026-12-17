@@ -26,6 +26,8 @@ mod error;
 #[cfg(test)]
 mod fake_server;
 mod first_copy;
+#[cfg(target_os = "macos")]
+mod launchd;
 mod process;
 mod push;
 mod release;
@@ -61,8 +63,8 @@ enum Command {
 
     /// Keep Gage running in the background from each login on
     ///
-    /// Installs a service of your user, and an icon in the system tray when
-    /// your desktop has one.
+    /// Installs a service of your user, and an icon in the menu bar of
+    /// macOS, or in the system tray when your desktop has one.
     Background {
         #[command(subcommand)]
         command: Option<cmd_background::BackgroundCommand>,
