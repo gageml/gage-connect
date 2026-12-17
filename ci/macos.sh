@@ -56,11 +56,13 @@ has_sessions() { [ "$(curl -fsS "$url/test/sessions")" = "{\"sessions\": $1, \"w
 is_phase() { grep -q "\"name\": \"$1\"" "$GAGE_HOME/connect/activity.json"; }
 pid_of() { launchctl print "$1" 2>/dev/null | awk '$1 == "pid" { print $3; exit }'; }
 is_running() { [ -n "$(pid_of "$1")" ]; }
+# Write a session that was last changed some hours ago.
 session() {
-    local id
+    local id file
     id="$(uuidgen | tr '[:upper:]' '[:lower:]')"
-    printf '{"type":"user","message":{"content":"session %s"}}\n' "$1" \
-        >"$CLAUDE_CONFIG_DIR/projects/-app/$id.jsonl"
+    file="$CLAUDE_CONFIG_DIR/projects/-app/$id.jsonl"
+    printf '{"type":"user","message":{"content":"session %s"}}\n' "$1" >"$file"
+    touch -mt "$(date "-v-${2:-0}H" +%Y%m%d%H%M.%S)" "$file"
 }
 
 step "A release and a server"
@@ -73,7 +75,7 @@ tar -C "$work" -czf "$work/release/$name.tar.gz" "$name"
 python3 "$repo/ci/server.py" "$port" "$work/release" "$version" &
 server=$!
 until_ok curl -fsS "$url/test/sessions"
-for n in $(seq 120); do session "$n"; done
+for n in $(seq 120); do session "$n" "$n"; done
 printf '{"server":"%s","secret":"test-secret"}' "$url" >"$GAGE_HOME/connect/credential.json"
 
 step "Install without a terminal"
