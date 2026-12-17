@@ -1,0 +1,45 @@
+# Build and test on macOS, and then install gage-connect on the runner and use
+# it as a user does, with the service and the icon.
+
+name: macOS
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request cancels the run in progress
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: macos
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Rust
+        # With no arguments, installs the toolchain rust-toolchain.toml names
+        run: rustup toolchain install
+
+      - name: Cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --locked --workspace
+
+      - name: Build
+        run: cargo build --locked --workspace
+
+      - name: Install and use
+        run: ci/macos.sh target/debug

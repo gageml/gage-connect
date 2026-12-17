@@ -3,15 +3,19 @@
 //! launchd on macOS, and Task Scheduler on Windows, whose services are for
 //! the whole computer and need an administrator.
 
-#[cfg(unix)]
-mod unix;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(windows)]
 mod windows;
 
 use std::env;
 
-#[cfg(unix)]
-pub use unix::{install, is_available, start, state, stop, uninstall};
+#[cfg(target_os = "linux")]
+pub use linux::{install, is_available, start, state, stop, uninstall};
+#[cfg(target_os = "macos")]
+pub use macos::{install, is_available, start, state, stop, uninstall};
 #[cfg(windows)]
 pub use windows::{install, is_available, start, state, stop, uninstall};
 

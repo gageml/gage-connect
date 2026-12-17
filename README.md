@@ -21,13 +21,17 @@ Setup offers to keep Gage running. It then runs as a service of your user:
   its log. On a server, `loginctl enable-linger` keeps it running after you log
   out.
 - On macOS it is the launchd agent `io.gage.connect`. Its log is
-  `~/.gage/connect/connect.log`.
+  `~/.gage/connect/connect.log`. It needs a user who is logged in at the screen.
 
 On Linux there is also an icon in the system tray, which is the program
 `gage-tray`. It shows on every desktop with a tray for StatusNotifierItem icons.
 GNOME has one only with an extension, which Ubuntu includes. Deleting data from
 the icon asks in a dialog of `zenity`, and opens your page on Gage where that is
 missing.
+
+On macOS the icon is in the menu bar. It is the application `Gage` in your own
+`Applications`, which setup puts together from `gage-tray`, and the launchd agent
+`io.gage.menu-bar` starts it at login.
 
 | Command                        | What it does                                |
 | ------------------------------ | ------------------------------------------- |

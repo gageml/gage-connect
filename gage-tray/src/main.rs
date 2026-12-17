@@ -1,5 +1,6 @@
-//! The Gage applet: an icon in the system tray that says how the copying of
-//! sessions stands, with a menu to manage it.
+//! The Gage applet: an icon in the system tray, or in the menu bar of
+//! macOS, that says how the copying of sessions stands, with a menu to manage
+//! it.
 //!
 //! The copying itself is the work of the `gage-connect` service. The applet
 //! reads what that says of itself from a file, and runs commands of
@@ -8,18 +9,18 @@
 // Windows would open a console window for it.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod applet;
 #[cfg(windows)]
 mod copier;
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod system;
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod view;
 
 use std::process::ExitCode;
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     let first = args.next();
@@ -67,10 +68,10 @@ fn set_variables(
 }
 
 /// The exit code of `--check` when the desktop has no place for the icon.
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 const NO_TRAY: u8 = 2;
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn exit_code(result: anyhow::Result<()>) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -81,7 +82,7 @@ fn exit_code(result: anyhow::Result<()>) -> ExitCode {
     }
 }
 
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn main() -> ExitCode {
     eprintln!("the applet is not for this system so far");
     ExitCode::FAILURE

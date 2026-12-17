@@ -106,7 +106,6 @@ jobs:
         run: cargo build --release --locked --target "$TARGET" --bin "$BIN"
 
       - name: Build the applet
-        if: runner.os != 'macOS'
         run: cargo build --release --locked --target "$TARGET" -p gage-tray
 
       - name: Run
@@ -122,10 +121,8 @@ jobs:
           cp LICENSE.txt README.md "dist/$name/"
           ending=
           if [ "$RUNNER_OS" = Windows ]; then ending=.exe; fi
-          cp "target/$TARGET/release/$BIN$ending" "dist/$name/"
-          if [ "$RUNNER_OS" != macOS ]; then
-            cp "target/$TARGET/release/gage-tray$ending" "dist/$name/"
-          fi
+          cp "target/$TARGET/release/$BIN$ending" \
+            "target/$TARGET/release/gage-tray$ending" "dist/$name/"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
 
       - name: Artifact

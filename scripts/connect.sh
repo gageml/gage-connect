@@ -12,7 +12,7 @@ set -eu
 
 RELEASES="${GAGE_RELEASES:-https://github.com/gageml/gage-connect/releases}"
 BIN="gage-connect"
-# The applet, which a release has for Linux alone
+# The applet
 TRAY="gage-tray"
 
 info() {
