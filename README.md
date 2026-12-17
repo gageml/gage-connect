@@ -9,7 +9,7 @@ This needs [Rust](https://rustup.rs) and [just](https://just.systems).
 
 ```sh
 just run init       # sets up and starts copying, until Ctrl-C
-just run status     # names the session sources
+just run status     # shows what is running and what is copied
 just run run        # starts copying again
 ```
 

@@ -23,7 +23,9 @@ mod dialog;
 mod error;
 #[cfg(test)]
 mod fake_server;
+mod process;
 mod push;
+mod release;
 mod screen;
 mod server;
 mod stop;
@@ -52,7 +54,10 @@ enum Command {
     /// as run does. Run it again to change the answer.
     Init(cmd_init::InitArgs),
 
-    /// Show user, site, and session sources
+    /// Show what is set up, running, and copied
+    ///
+    /// Compares the installed version with the latest release on GitHub,
+    /// and the sessions of each source with those the server has.
     Status {
         /// Show the sessions the server has, by site
         #[arg(long)]
