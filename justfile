@@ -30,8 +30,8 @@ check:
     cargo fmt --check
     cargo test --locked
 
-# Fetches, brings the main directory to current main, and creates the
-# worktree workspaces/<topic> on a new branch <topic>.
+# Fetches, brings the main directory and the local main branch to
+# current main, and creates the worktree workspaces/<topic> on a new branch <topic>.
 #
 # Start a change in workspaces/<topic>
 work-start topic: (_topic topic)
@@ -40,7 +40,34 @@ work-start topic: (_topic topic)
     cd "{{ main }}"
     git fetch --prune origin
     git checkout --quiet --detach origin/main
+    git fetch --quiet . origin/main:main
     git worktree add --no-track -b "$1" "workspaces/$1" origin/main
+
+# Commits with the message, pushes, opens the pull request, waits for its
+# checks, merges it, removes the worktree, and brings main to what was
+# merged. It stops at the first step that fails. Run it again to go on
+# from there, without a message when there is nothing left to commit.
+#
+# Take the topic's change from the worktree to main
+work-ship topic message="": (_topic topic)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd "{{ main }}/workspaces/$1"
+    if [ -n "$(git status --porcelain)" ]; then
+        if [ -z "${2:-}" ]; then
+            echo "workspaces/$1 has uncommitted changes: give a message" >&2
+            exit 1
+        fi
+        git add -A
+        git commit --quiet -m "$2"
+    fi
+    just work-push "$1"
+    if [ "$(gh pr list --head "$1" --json number --jq length)" = 0 ]; then
+        just work-pr "$1"
+    else
+        just work-checks "$1"
+    fi
+    just work-merge "$1"
 
 # The worktree must have no uncommitted changes.
 #
@@ -101,8 +128,8 @@ work-merge topic: (_topic topic)
     gh pr merge "$1" --squash
     "{{ just_executable() }}" --justfile "{{ justfile() }}" work-finish "$1"
 
-# Removes the worktree and the branch, and brings the main directory to
-# current main. Refuses when no pull request with this head is merged,
+# Removes the worktree and the branch, and brings the main directory and
+# the local main branch to current main. Refuses when no pull request with this head is merged,
 # or when the worktree has uncommitted changes.
 #
 # Finish a merged change and remove its worktree
@@ -121,6 +148,7 @@ work-finish topic: (_topic topic)
     git branch --quiet -D "$1"
     git fetch --prune origin
     git checkout --quiet --detach origin/main
+    git fetch --quiet . origin/main:main
 
 # List the worktrees and the open pull requests
 work-list:
