@@ -2,11 +2,17 @@
 //! manager of the operating system for this user alone. That is systemd on
 //! Linux and launchd on macOS.
 
-mod unix;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
 
 use std::env;
 
-pub use unix::{install, is_available, start, state, stop, uninstall};
+#[cfg(target_os = "linux")]
+pub use linux::{install, is_available, start, state, stop, uninstall};
+#[cfg(target_os = "macos")]
+pub use macos::{install, is_available, start, state, stop, uninstall};
 
 /// What the user can have set to say where things are. The service manager
 /// does not run the user's shell, so the service is given what is set now.

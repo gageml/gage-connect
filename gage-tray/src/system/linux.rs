@@ -7,11 +7,18 @@ use std::process::Command;
 use std::sync::mpsc::{self, RecvTimeoutError};
 
 use anyhow::{Context, bail};
+use tray_icon::{Icon, TrayIconBuilder};
 
 use crate::applet::{Applet, LOOK, Next};
 
 /// The program that does the work, beside this one.
 pub const CONNECT: &str = "gage-connect";
+
+pub const ICON: &[u8] = include_bytes!("../../../assets/gage.png");
+
+pub fn with_icon(builder: TrayIconBuilder, icon: Icon) -> TrayIconBuilder {
+    builder.with_icon(icon).with_title("Gage")
+}
 
 /// Whether the desktop has a system tray. Every desktop that shows icons of
 /// the StatusNotifierItem kind says so at the same address, so there is no

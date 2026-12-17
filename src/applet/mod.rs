@@ -1,7 +1,10 @@
-//! The applet in the system tray, which is a program of its own beside this
-//! one. The desktop starts it at login.
+//! The applet in the system tray, or in the menu bar of macOS. It is a program
+//! of its own beside this one, and is started at login.
 
+#[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
 
 use std::env;
 use std::path::PathBuf;
@@ -12,9 +15,15 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 use gage_connect::state;
 
+#[cfg(target_os = "linux")]
 pub use linux::{PLACE, install, is_installed, uninstall};
+#[cfg(target_os = "macos")]
+pub use macos::{PLACE, install, is_installed, uninstall};
 
+#[cfg(target_os = "linux")]
 use linux::ask_to_end;
+#[cfg(target_os = "macos")]
+use macos::ask_to_end;
 
 const PROGRAM: &str = "gage-tray";
 

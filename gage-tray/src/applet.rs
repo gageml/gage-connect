@@ -21,8 +21,6 @@ use crate::view::{Command, View};
 /// How often it is looked how the copying stands.
 pub const LOOK: Duration = Duration::from_secs(1);
 
-const ICON: &[u8] = include_bytes!("../../assets/gage.png");
-
 /// The icon with its menu, as it is shown.
 pub struct Applet {
     tray: TrayIcon,
@@ -109,18 +107,16 @@ fn view() -> View {
 }
 
 fn tray(view: &View, items: &Items) -> anyhow::Result<TrayIcon> {
-    TrayIconBuilder::new()
+    let builder = TrayIconBuilder::new()
         .with_id("gage")
-        .with_title("Gage")
         .with_tooltip(&view.status)
-        .with_icon(icon()?)
-        .with_menu(Box::new(items.menu.clone()))
-        .build()
-        .context("adding the icon to the system tray")
+        .with_menu(Box::new(items.menu.clone()));
+    let builder = system::with_icon(builder, icon()?);
+    builder.build().context("showing the icon")
 }
 
 fn icon() -> anyhow::Result<Icon> {
-    let mut reader = png::Decoder::new(io::Cursor::new(ICON))
+    let mut reader = png::Decoder::new(io::Cursor::new(system::ICON))
         .read_info()
         .context("reading the icon")?;
     let size = reader

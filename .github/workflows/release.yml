@@ -100,7 +100,6 @@ jobs:
         run: cargo build --release --locked --target "$TARGET" --bin "$BIN"
 
       - name: Build the applet
-        if: runner.os == 'Linux'
         run: cargo build --release --locked --target "$TARGET" -p gage-tray
 
       - name: Run
@@ -114,10 +113,7 @@ jobs:
           name="$BIN-$VERSION-$TARGET"
           mkdir -p "dist/$name"
           cp LICENSE.txt README.md "dist/$name/"
-          cp "target/$TARGET/release/$BIN" "dist/$name/"
-          if [ "$RUNNER_OS" = Linux ]; then
-            cp "target/$TARGET/release/gage-tray" "dist/$name/"
-          fi
+          cp "target/$TARGET/release/$BIN" "target/$TARGET/release/gage-tray" "dist/$name/"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
 
       - name: Artifact
