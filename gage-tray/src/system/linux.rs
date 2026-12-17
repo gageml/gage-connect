@@ -17,7 +17,7 @@ pub const CONNECT: &str = "gage-connect";
 pub const ICON: &[u8] = include_bytes!("../../../assets/gage.png");
 
 pub fn with_icon(builder: TrayIconBuilder, icon: Icon) -> TrayIconBuilder {
-    builder.with_icon(icon).with_title("Gage")
+    builder.with_icon(icon).with_title("Gage Connect")
 }
 
 /// Whether the desktop has a system tray. Every desktop that shows icons of

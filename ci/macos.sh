@@ -18,7 +18,7 @@ domain="gui/$(id -u)"
 service="$domain/io.gage.connect"
 icon="$domain/io.gage.menu-bar"
 agents="$HOME/Library/LaunchAgents"
-app="$HOME/Applications/Gage.app"
+app="$HOME/Applications/Gage Connect.app"
 
 # A name with a space shows what is not quoted.
 export GAGE_HOME="$work/gage home" CLAUDE_CONFIG_DIR="$work/claude"
@@ -95,7 +95,7 @@ step "The icon stays"
 sleep 5
 is_running "$icon"
 plutil -lint "$app/Contents/Info.plist" "$agents"/io.gage.*.plist
-ps -o args= -p "$(pid_of "$icon")" | grep -qx "$app/Contents/MacOS/Gage"
+ps -o args= -p "$(pid_of "$icon")" | grep -qx "$app/Contents/MacOS/Gage Connect"
 
 step "A new session is copied"
 session new
@@ -131,8 +131,8 @@ until_ok is_phase up_to_date
 
 step "Open the application, as after it was quit"
 open "$app"
-until_ok pgrep -f "$app/Contents/MacOS/Gage"
-grep -q "$(pgrep -f "$app/Contents/MacOS/Gage")" "$GAGE_HOME/connect/applet.lock"
+until_ok pgrep -f "$app/Contents/MacOS/Gage Connect"
+grep -q "$(pgrep -f "$app/Contents/MacOS/Gage Connect")" "$GAGE_HOME/connect/applet.lock"
 
 step "Upgrade while it runs, in a terminal"
 old="$(pid_of "$service")"
@@ -142,7 +142,7 @@ grep -q "is installed" "$work/upgrade.log"
 until_ok is_running "$service"
 [ "$(pid_of "$service")" != "$old" ]
 until_ok is_running "$icon"
-[ "$(pgrep -f "$app/Contents/MacOS/Gage" | wc -l)" -eq 1 ]
+[ "$(pgrep -f "$app/Contents/MacOS/Gage Connect" | wc -l)" -eq 1 ]
 
 step "Deleted data is not sent again"
 curl -fsS -X POST "$url/test/delete"
@@ -156,7 +156,7 @@ step "Uninstall"
 gage-connect uninstall --yes
 not is_running "$service"
 not is_running "$icon"
-not pgrep -f "$app/Contents/MacOS/Gage"
+not pgrep -f "$app/Contents/MacOS/Gage Connect"
 for left in "$app" "$agents"/io.gage.*.plist "$work/bin/gage-connect" "$work/bin/gage-tray" \
     "$GAGE_HOME/connect/credential.json"; do
     [ ! -e "$left" ] || { echo "left behind: $left" >&2; exit 1; }

@@ -74,7 +74,7 @@ pub fn ask_to_end(pid: i32) -> io::Result<()> {
 /// The user's own applications, which need no administrator.
 fn application() -> anyhow::Result<PathBuf> {
     let home = env::home_dir().context("finding the home directory")?;
-    Ok(home.join("Applications/Gage.app"))
+    Ok(home.join("Applications/Gage Connect.app"))
 }
 
 /// Put the application together, in place of an earlier one. Returns the
@@ -96,7 +96,7 @@ fn make_application() -> anyhow::Result<PathBuf> {
     fs::write(resources.join("gage.icns"), ICON).with_context(making)?;
     // macOS finds the application of a program by where the program is, so a
     // link to it would not do.
-    let shown = programs.join("Gage");
+    let shown = programs.join("Gage Connect");
     fs::copy(program()?, &shown).with_context(making)?;
     // The icon looks for this beside it.
     let connect = env::current_exe().context("finding this program")?;
@@ -134,9 +134,9 @@ fn info() -> String {
   <key>CFBundleIdentifier</key>
   <string>{IDENTIFIER}</string>
   <key>CFBundleName</key>
-  <string>Gage</string>
+  <string>Gage Connect</string>
   <key>CFBundleExecutable</key>
-  <string>Gage</string>
+  <string>Gage Connect</string>
   <key>CFBundleIconFile</key>
   <string>gage</string>
   <key>CFBundlePackageType</key>

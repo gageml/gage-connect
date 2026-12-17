@@ -25,7 +25,7 @@ use crate::windows_user;
 pub const PLACE: &str = "system tray";
 
 /// What Windows shows it as.
-const NAME: &str = "Gage";
+const NAME: &str = "Gage Connect";
 
 /// Whether the applet starts at logon. The user can turn that off in
 /// Settings, and it is installed all the same.
