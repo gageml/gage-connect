@@ -7,10 +7,10 @@ only.
 The pull request is a gate and a record. The user reviews a change before it
 is submitted, in the worktree on their machine, and not on GitHub.
 
-Each change is made in its own git worktree under `workspaces/`, on a branch
+Each change is made in its own git worktree under `.claude/worktrees/`, on a branch
 named for the topic, so that sessions working at the same time do not share
 files. The main directory is the checkout that holds `.git`. Do not edit files
-in the main directory. `.gitignore` must ignore `/workspaces`.
+in the main directory. `.gitignore` must ignore `.claude/worktrees`.
 
 The steps are `work-` recipes in the `justfile`. A recipe takes the topic and
 runs from the main directory or from any worktree. Use `git` commands in a
@@ -18,8 +18,7 @@ worktree.
 
 A worktree is a git worktree and never a `jj` workspace. VS Code shows the
 pending changes of each git worktree, which is how the user reviews them, and
-it does not show those of a `jj` workspace. The directory is named
-`workspaces/`, but do not run `jj workspace`.
+it does not show those of a `jj` workspace.
 
 ## Start
 
@@ -35,7 +34,7 @@ the `target` of the main directory. A bare `cargo` command builds into a
 
 The user's request for a change approves the edits in the worktree and nothing
 more. Make the edits, then tell the user where the change is and how to run
-it: `just run <arguments>` in `workspaces/<topic>`.
+it: `just run <arguments>` in `.claude/worktrees/<topic>`.
 
 The user reads the diff in their editor, runs the code, and gives feedback in
 the conversation or edits the files. Revise in place. Do not commit or push
