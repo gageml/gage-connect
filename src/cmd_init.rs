@@ -15,7 +15,7 @@ use gage_connect::connection::{self, Connection};
 
 use crate::agent;
 use crate::client::Client;
-use crate::cmd_auth;
+use crate::cmd_auth::{self, LoginArgs};
 use crate::cmd_run::{self, RunArgs};
 use crate::collect;
 use crate::config::{self, Config, ConnectConfig};
@@ -28,6 +28,9 @@ pub struct InitArgs {
     /// Skip prompts
     #[arg(short, long)]
     pub yes: bool,
+
+    #[command(flatten)]
+    pub login: LoginArgs,
 }
 
 pub fn run(client: &Client, args: &InitArgs) -> Result<(), CliError> {
@@ -41,7 +44,7 @@ pub fn run(client: &Client, args: &InitArgs) -> Result<(), CliError> {
     };
     let mut is_starting = false;
     dialog::run(title, || {
-        set_up(client, args.yes, is_first)?;
+        set_up(client, args, is_first)?;
         if cmd_run::is_running()? {
             return Ok(
                 "Setup is done. Gage is already running. Restart it to use your choices.".into(),
@@ -57,7 +60,8 @@ pub fn run(client: &Client, args: &InitArgs) -> Result<(), CliError> {
     Ok(())
 }
 
-fn set_up(client: &Client, yes: bool, is_first: bool) -> Result<(), DialogError> {
+fn set_up(client: &Client, args: &InitArgs, is_first: bool) -> Result<(), DialogError> {
+    let yes = args.yes;
     if !yes && !io::stdin().is_terminal() {
         return Err(DialogError::Failed(dialog::NOT_A_TERMINAL.to_string()));
     }
@@ -73,7 +77,7 @@ fn set_up(client: &Client, yes: bool, is_first: bool) -> Result<(), DialogError>
     if is_first {
         dialog::confirm_prompt(yes, "Set up Gage on this computer?", true)?;
     }
-    let login = cmd_auth::ensure_login(client)?;
+    let login = cmd_auth::ensure_login(client, &args.login)?;
     cli::log::step(format!("Signed in as {login}"))?;
 
     let sources = choose_sources(&config, yes)?;

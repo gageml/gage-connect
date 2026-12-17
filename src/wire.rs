@@ -60,11 +60,17 @@ pub struct Size {
     pub size: u64,
 }
 
-/// A request to log in.
+/// A request to log in, with what proves who the user is.
 #[derive(Serialize, Deserialize)]
-pub struct Login {
-    /// A token GitHub issued to Gage Connect for the user.
-    pub github_token: String,
+#[serde(untagged)]
+pub enum Login {
+    GitHub {
+        /// A token GitHub issued to Gage Connect for the user.
+        github_token: String,
+    },
+    /// The code of an approval in a browser, and the verifier of the program
+    /// that asked for it.
+    Browser { code: String, verifier: String },
 }
 
 /// The answer to an accepted login.

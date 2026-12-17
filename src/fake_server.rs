@@ -22,6 +22,9 @@ pub const SECRET: &str = "s3cret";
 /// The GitHub token the server gives [`SECRET`] for.
 pub const GITHUB_TOKEN: &str = "good";
 
+/// The code of an approval in a browser that the server gives [`SECRET`] for.
+pub const BROWSER_CODE: &str = "c0de";
+
 #[derive(Default)]
 struct State {
     sessions: BTreeMap<(String, String), (Attrs, Vec<u8>)>,
@@ -105,9 +108,12 @@ fn answer(state: &mut State, request: &mut Request) -> (u16, Vec<u8>) {
     let path: Vec<&str> = path.split('/').skip(2).collect();
     if (request.method(), path.as_slice()) == (&Method::Post, &["auth"]) {
         let login: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        return match login["github_token"].as_str() {
-            Some(GITHUB_TOKEN) => ok(json!({"login": "octocat", "secret": SECRET})),
-            _ => (401, Vec::new()),
+        let is_good = login["github_token"] == GITHUB_TOKEN
+            || (login["code"] == BROWSER_CODE && login["verifier"].is_string());
+        return if is_good {
+            ok(json!({"login": "octocat", "secret": SECRET}))
+        } else {
+            (401, Vec::new())
         };
     }
     let is_authorized = request
