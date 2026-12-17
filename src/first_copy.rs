@@ -129,7 +129,7 @@ impl Display {
         let (shown, over) = (bar.clone(), std::sync::Arc::clone(&is_over));
         thread::spawn(move || {
             for prompt in PROMPTS.iter().cycle() {
-                let lines = prompt_box(&[prompt], box_width());
+                let lines = prompt_box(prompt, box_width());
                 let text: String = lines
                     .iter()
                     .map(|line| format!("\n{gutter}  {line}"))
@@ -164,9 +164,9 @@ pub fn box_width() -> usize {
     width.saturating_sub(4).clamp(30, 72)
 }
 
-/// `prompts` as they look when typed in a terminal, in a border that is
+/// `prompt` as it looks when typed in a terminal, in a border that is
 /// `width` wide.
-pub fn prompt_box(prompts: &[&str], width: usize) -> Vec<String> {
+pub fn prompt_box(prompt: &str, width: usize) -> Vec<String> {
     let inner = width - 4;
     let border = |left: char, right: char| {
         style(format!("{left}{}{right}", "─".repeat(width - 2)))
@@ -174,18 +174,13 @@ pub fn prompt_box(prompts: &[&str], width: usize) -> Vec<String> {
             .to_string()
     };
     let mut lines = vec![border('╭', '╮')];
-    for (i, prompt) in prompts.iter().enumerate() {
-        if i > 0 {
-            lines.push(row("", inner));
-        }
-        for (n, line) in textwrap::wrap(prompt, inner - 2).iter().enumerate() {
-            let mark = if n == 0 {
-                style(">").cyan().to_string()
-            } else {
-                " ".to_string()
-            };
-            lines.push(row(&format!("{mark} {line}"), inner));
-        }
+    for (n, line) in textwrap::wrap(prompt, inner - 2).iter().enumerate() {
+        let mark = if n == 0 {
+            style(">").cyan().to_string()
+        } else {
+            " ".to_string()
+        };
+        lines.push(row(&format!("{mark} {line}"), inner));
     }
     lines.push(border('╰', '╯'));
     lines
@@ -204,12 +199,14 @@ mod tests {
     #[test]
     fn every_line_of_a_box_is_as_wide() {
         for width in [30, 72] {
-            let lines = prompt_box(&PROMPTS, width);
-            for line in &lines {
-                assert_eq!(measure_text_width(line), width, "{line}");
+            for prompt in PROMPTS {
+                let lines = prompt_box(prompt, width);
+                for line in &lines {
+                    assert_eq!(measure_text_width(line), width, "{line}");
+                }
+                let marks = lines.iter().filter(|line| line.contains('>')).count();
+                assert_eq!(marks, 1);
             }
-            let marks = lines.iter().filter(|line| line.contains('>')).count();
-            assert_eq!(marks, PROMPTS.len());
         }
     }
 }
