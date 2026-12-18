@@ -45,7 +45,7 @@ mod wire;
 
 /// Connect coding agent sessions on this machine to Gage
 #[derive(Parser)]
-#[command(name = "gage-connect", version)]
+#[command(name = "gage-connect", version = release::INSTALLED)]
 struct Cli {
     /// Server to talk to [default: the one logged in to, otherwise
     /// https://gage.io]
@@ -283,6 +283,7 @@ mod tests {
     fn version_names_program_and_version() {
         let version = Cli::command().render_version();
         let number = version.trim_end().strip_prefix("gage-connect ").unwrap();
-        assert!(number.split('.').count() == 3, "{number}");
+        assert_eq!(number, release::INSTALLED);
+        assert!(number.split('.').count() >= 3, "{number}");
     }
 }
