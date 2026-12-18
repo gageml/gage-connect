@@ -6,7 +6,15 @@ use anyhow::{Context, anyhow};
 use ureq::Agent;
 use ureq::http::header;
 
-pub const INSTALLED: &str = env!("CARGO_PKG_VERSION");
+/// A development build is given its version when it is built: the version
+/// of the last release, then `+dev.` and the commit.
+pub const INSTALLED: &str = match option_env!("GAGE_DEV_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
+/// What marks the version of a development build.
+const DEV: &str = "+dev.";
 
 /// The page of the latest release, which redirects to that of its tag.
 /// GitHub passes over prereleases here. Its API has the same answer, and
@@ -50,7 +58,9 @@ pub fn describe(installed: &str, latest: &anyhow::Result<String>) -> String {
         Ok(latest) => latest,
         Err(e) => return format!("{installed} (latest not known: {e:#})"),
     };
-    if installed == latest {
+    if installed.contains(DEV) {
+        format!("{installed} (development build, latest release is {latest})")
+    } else if installed == latest {
         format!("{installed} (latest)")
     } else if order(installed) < order(latest) {
         format!("{installed} ({latest} is available. Run: {INSTALL})")
@@ -86,6 +96,10 @@ mod tests {
         assert_eq!(
             describe("0.3.0", "0.2.0"),
             "0.3.0 (latest release is 0.2.0)"
+        );
+        assert_eq!(
+            describe("0.2.1+dev.99024a5", "0.2.1"),
+            "0.2.1+dev.99024a5 (development build, latest release is 0.2.1)"
         );
         assert_eq!(
             super::describe("0.2.0", &Err(anyhow!("no answer"))),
