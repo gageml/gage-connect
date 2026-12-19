@@ -20,6 +20,10 @@ const TOKEN_URL: &str = "https://github.com/login/oauth/access_token";
 const USER_URL: &str = "https://api.github.com/user";
 const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 
+/// What the token may do beyond telling who the user is. The Gage server
+/// reads the user's email address with it, to be able to write to them.
+const SCOPE: &str = "user:email";
+
 /// A request that gets no answer in this time fails, so a dead
 /// connection cannot hold the dialog.
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -57,7 +61,10 @@ pub enum Approval {
 
 /// Ask GitHub for a code the user can approve.
 pub fn request_device_code() -> anyhow::Result<DeviceCode> {
-    let body = post_form(DEVICE_CODE_URL, &[("client_id", CLIENT_ID)])?;
+    let body = post_form(
+        DEVICE_CODE_URL,
+        &[("client_id", CLIENT_ID), ("scope", SCOPE)],
+    )?;
     parse_device_code(&body)
 }
 
