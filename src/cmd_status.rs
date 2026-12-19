@@ -2,6 +2,7 @@
 //! sessions here stand with the server, or with `--stored` what the server
 //! has.
 
+use chrono::Local;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::{self, Display, Formatter};
 use std::thread::{self, ScopedJoinHandle};
@@ -49,21 +50,21 @@ pub fn run(client: &Client) -> Result<(), CliError> {
     // What is known locally is shown even when the server is down.
     let user = match user {
         Ok(Some(login)) => login,
-        Ok(None) => "not logged in".to_string(),
-        Err(e) => format!("unknown: {e:#}"),
+        Ok(None) => "Not logged in".to_string(),
+        Err(e) => format!("Unknown: {e:#}"),
     };
-    println!("Version {}", release::describe(release::INSTALLED, &latest));
-    println!("Server  {}", client.server());
-    println!("User    {user}");
-    println!("Site    {site}");
-    println!("Claude  {}", claude_code(connection.as_ref()));
-    println!("Run in background: {}", cmd_background::standing());
-    println!("History {}", history(&config));
+    row("Version", &release::describe(release::INSTALLED, &latest));
+    row("Server", client.server());
+    row("User", &user);
+    row("Site", &site);
+    row("Claude", claude_code(connection.as_ref()));
+    row("Run in background", &cmd_background::standing());
+    row("Icon", cmd_background::icon());
+    row("History", &history(&config));
     println!();
     match processes {
-        // In line with the values above
         Ok(processes) if processes.is_empty() => {
-            println!("Running There are no running collectors");
+            row("Running", "There are no running collectors");
         }
         Ok(processes) => {
             println!("Running");
@@ -86,31 +87,49 @@ pub fn run(client: &Client) -> Result<(), CliError> {
             None
         }
     };
-    let width = sources.iter().map(|(s, _)| s.name.len()).max().unwrap_or(0);
+    let mut rows = vec![["Name", "Sessions", "Size", "Status", "Location"].map(String::from)];
     for (source, sessions) in sources {
         let sessions = sessions?;
         let size = sessions.iter().map(|s| s.size).sum();
-        println!(
-            "  {:width$}  {:>6} sessions  {:>8}  {}",
-            source.name,
-            sessions.len(),
-            human_size(size),
-            source.root.display(),
-        );
         let chosen = config.connect.sources.as_ref();
         let is_chosen = chosen.is_none_or(|names| names.contains(&source.name));
         let sync = held
             .as_ref()
             .map(|held| Sync::of(&source, &sessions, held, &site));
-        if let Some(line) = sync_line(sync.as_ref(), is_chosen) {
-            // In line with the number of sessions above
-            println!("  {:width$}    {line}", "");
-        }
+        rows.push([
+            source.name,
+            sessions.len().to_string(),
+            human_size(size),
+            sync_text(sync.as_ref(), is_chosen),
+            source.root.display().to_string(),
+        ]);
     }
     for source in unknown {
-        println!("  {source}: not supported");
+        let status = "Not supported".to_string();
+        rows.push([source, String::new(), String::new(), status, String::new()]);
+    }
+    for line in table(&rows) {
+        println!("  {line}");
     }
     Ok(())
+}
+
+/// The lines of a table of sources, the first of which has the titles. Each
+/// column is as wide as its widest cell, and the numbers are to the right.
+fn table(rows: &[[String; 5]]) -> Vec<String> {
+    let width = |cell: fn(&[String; 5]) -> &String| {
+        rows.iter().map(|row| cell(row).len()).max().unwrap_or(0)
+    };
+    let (name, sessions) = (width(|[n, ..]| n), width(|[_, n, ..]| n));
+    let (size, status) = (width(|[_, _, n, ..]| n), width(|[_, _, _, n, _]| n));
+    rows.iter()
+        .map(|[n, count, bytes, state, location]| {
+            let line = format!(
+                "{n:name$}  {count:>sessions$}  {bytes:>size$}  {state:status$}  {location}"
+            );
+            line.trim_end().to_string()
+        })
+        .collect()
 }
 
 /// Show that the status is being looked up. This is drawn on stderr, and
@@ -127,11 +146,20 @@ fn joined<T>(handle: ScopedJoinHandle<T>) -> T {
     handle.join().expect("a request should not panic")
 }
 
+/// Print a label and its value, with the values in one column.
+fn row(label: &str, value: &str) {
+    // As wide as the longest label
+    println!("{label:17}  {value}");
+}
+
 /// How far back sessions are copied.
 fn history(config: &Config) -> String {
     match config.connect.since {
         None => "All sessions".to_string(),
-        since => cmd_background::history_text(since),
+        Some(since) => format!(
+            "Since {}",
+            since.with_timezone(&Local).format("%Y-%m-%d %H:%M")
+        ),
     }
 }
 
@@ -253,19 +281,21 @@ impl Sync {
 impl Display for Sync {
     fn fmt(&self, f: &mut Formatter) -> fmt::Result {
         let mut parts = Vec::new();
-        if self.behind + self.not_sent > 0 {
-            parts.push(format!("{} current", self.current));
-        } else if self.current > 0 {
-            parts.push("all current".to_string());
-        }
         for (count, what) in [
             (self.behind, "behind"),
             (self.not_sent, "not sent"),
-            (self.only_on_server, "only on the server"),
+            (self.only_on_server, "only on server"),
         ] {
             if count > 0 {
                 parts.push(format!("{count} {what}"));
             }
+        }
+        if parts.is_empty() {
+            parts.push(if self.current > 0 {
+                "Up to date".to_string()
+            } else {
+                "No sessions".to_string()
+            });
         }
         f.write_str(&parts.join(", "))?;
         if self.to_send > 0 {
@@ -275,25 +305,24 @@ impl Display for Sync {
     }
 }
 
-/// What to say below a source of how it stands with the server. `sync` is
-/// `None` when that is not known. A source that is not chosen can still
-/// have been copied, as by a `run` that names it.
-fn sync_line(sync: Option<&Sync>, is_chosen: bool) -> Option<String> {
+/// What to say of how a source stands with the server. `sync` is `None`
+/// when that is not known. A source that is not chosen can still have been
+/// copied, as by a `run` that names it.
+fn sync_text(sync: Option<&Sync>, is_chosen: bool) -> String {
     match (sync, is_chosen) {
-        (None, true) => None,
-        (None, false) => Some("not chosen in setup".to_string()),
-        (Some(sync), true) => Some(sync.to_string()).filter(|line| !line.is_empty()),
-        (Some(sync), false) if sync.is_copied() => Some(format!("{sync} (not chosen in setup)")),
-        (Some(_), false) => Some("not copied (not chosen in setup)".to_string()),
+        (None, true) => "Unknown".to_string(),
+        (Some(sync), true) => sync.to_string(),
+        (Some(sync), false) if sync.is_copied() => format!("{sync} (not chosen)"),
+        (_, false) => "Not chosen".to_string(),
     }
 }
 
 /// Whether this program added Gage to Claude Code.
 fn claude_code(connection: Option<&Connection>) -> &'static str {
     if connection.is_some_and(|c| c.claude_code) {
-        "Gage is added to Claude Code"
+        "Added"
     } else {
-        "not added. Run: gage-connect mcp add"
+        "Not added (run gage-connect mcp add)"
     }
 }
 
@@ -441,7 +470,7 @@ mod tests {
         let sync = Sync::of(&source, &sessions, &held, "box");
         assert_eq!(
             sync.to_string(),
-            "1 current, 1 behind, 1 not sent, 1 only on the server (14 B to send)"
+            "1 behind, 1 not sent, 1 only on server (14 B to send)"
         );
     }
 
@@ -455,20 +484,33 @@ mod tests {
             not_sent: 2,
             ..Sync::default()
         };
-        let line = |sync: Option<&Sync>, is_chosen| sync_line(sync, is_chosen).unwrap_or_default();
-        assert_eq!(line(Some(&current), true), "all current");
-        assert_eq!(line(Some(&not_sent), true), "0 current, 2 not sent");
-        assert_eq!(line(Some(&Sync::default()), true), "");
-        assert_eq!(line(None, true), "");
+        assert_eq!(sync_text(Some(&current), true), "Up to date");
+        assert_eq!(sync_text(Some(&not_sent), true), "2 not sent");
+        assert_eq!(sync_text(Some(&Sync::default()), true), "No sessions");
+        assert_eq!(sync_text(None, true), "Unknown");
+        assert_eq!(sync_text(Some(&current), false), "Up to date (not chosen)");
+        assert_eq!(sync_text(Some(&not_sent), false), "Not chosen");
+        assert_eq!(sync_text(None, false), "Not chosen");
+    }
+
+    #[test]
+    fn a_table_has_a_column_for_each_value() {
+        let row = |cells: [&str; 5]| cells.map(String::from);
+        let rows = [
+            row(["Name", "Sessions", "Size", "Status", "Location"]),
+            row(["claude", "2317", "1.9 GB", "1 behind (2 kB to send)", "/a"]),
+            row(["pi", "7", "439.5 kB", "Up to date", "/b/c"]),
+            row(["other", "", "", "Not supported", ""]),
+        ];
         assert_eq!(
-            line(Some(&current), false),
-            "all current (not chosen in setup)"
+            table(&rows),
+            [
+                "Name    Sessions      Size  Status                   Location",
+                "claude      2317    1.9 GB  1 behind (2 kB to send)  /a",
+                "pi             7  439.5 kB  Up to date               /b/c",
+                "other                       Not supported",
+            ]
         );
-        assert_eq!(
-            line(Some(&not_sent), false),
-            "not copied (not chosen in setup)"
-        );
-        assert_eq!(line(None, false), "not chosen in setup");
     }
 
     #[test]
