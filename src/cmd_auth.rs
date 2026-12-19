@@ -145,7 +145,9 @@ fn log_in(client: &Client, args: &LoginArgs) -> Result<String, DialogError> {
 /// gives. `None` is a refusal by the server.
 fn login_through_github(client: &Client) -> Result<Option<LoggedIn>, DialogError> {
     let github_token = approved_token()?;
-    Ok(client.login(&Login::GitHub { github_token })?)
+    // As the page of a login in a browser is told it.
+    let name = gethostname::gethostname().into_string().ok();
+    Ok(client.login(&Login::GitHub { github_token, name })?)
 }
 
 /// Have the server that issued `credential` forget it. A failure is only
