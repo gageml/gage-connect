@@ -57,7 +57,7 @@ pub fn run(client: &Client) -> Result<(), CliError> {
     println!("User    {user}");
     println!("Site    {site}");
     println!("Claude  {}", claude_code(connection.as_ref()));
-    println!("Gage    {}", cmd_background::standing());
+    println!("Run in background: {}", cmd_background::standing());
     println!(
         "History {}",
         cmd_background::history_text(config.connect.since)

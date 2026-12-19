@@ -308,7 +308,7 @@ pub fn standing() -> String {
     };
     let state = match service::state() {
         Ok(State::NotInstalled) => {
-            return "not installed. Run: gage-connect background".to_string();
+            return "Not installed (run gage-connect background)".to_string();
         }
         Ok(State::Stopped) => "stopped until the next login",
         Ok(State::Running) => "running",
