@@ -5,8 +5,14 @@
 # Run it again to upgrade. Set GAGE_INSTALL_DIR to install in a directory
 # other than %LOCALAPPDATA%\Programs\gage.
 
+# gage-server serves its own copy of this file. This one is for testing.
+
 # In a function, so that a download of this script that is cut off runs nothing.
 function Install-GageConnect {
+    # Which build to install: `release` is the latest release, and `dev` is
+    # the development build. gage-server serves this file with `dev` here at
+    # https://gage.io/connect-dev.ps1.
+    $channel = 'release'
     $ErrorActionPreference = 'Stop'
     # The progress bar of Windows PowerShell makes a download many times slower.
     $ProgressPreference = 'SilentlyContinue'
@@ -27,19 +33,25 @@ function Install-GageConnect {
         throw 'Gage Connect needs Windows 10 version 1803 or later'
     }
 
-    # The tag of the latest release, from where its page redirects to. The
-    # GitHub API would limit how many people on one network can install in an
-    # hour.
-    $request = [Net.WebRequest]::Create("$releases/latest")
-    $request.Method = 'HEAD'
-    $request.AllowAutoRedirect = $false
-    $response = $request.GetResponse()
-    $location = $response.Headers['Location']
-    $response.Close()
-    if ($location -notmatch '/tag/(v[^/]+)$') { throw 'the latest release was not found' }
-    $tag = $Matches[1]
+    if ($channel -eq 'dev') {
+        # One release holds the development build, and each build replaces
+        # the one before it.
+        $tag = 'dev'
+    } else {
+        # The tag of the latest release, from where its page redirects to. The
+        # GitHub API would limit how many people on one network can install in
+        # an hour.
+        $request = [Net.WebRequest]::Create("$releases/latest")
+        $request.Method = 'HEAD'
+        $request.AllowAutoRedirect = $false
+        $response = $request.GetResponse()
+        $location = $response.Headers['Location']
+        $response.Close()
+        if ($location -notmatch '/tag/(v[^/]+)$') { throw 'the latest release was not found' }
+        $tag = $Matches[1]
+    }
     # Windows on ARM runs this one too.
-    $name = "gage-connect-$($tag.Substring(1))-x86_64-pc-windows-msvc"
+    $name = "gage-connect-$($tag -replace '^v')-x86_64-pc-windows-msvc"
 
     $tmp = Join-Path ([IO.Path]::GetTempPath()) "gage-$([Guid]::NewGuid())"
     New-Item -ItemType Directory $tmp | Out-Null
