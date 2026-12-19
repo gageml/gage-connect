@@ -19,9 +19,12 @@ use crate::style::{PROGRESS_CHARS, SPINNER_FRAMES};
 
 /// What the user can ask an agent as it is, with no edit.
 pub const PROMPTS: [&str; 3] = [
-    "Review today's work and identify loose ends.",
-    "What was the latest critical design decision I made?",
-    "What's the status of my last session?",
+    "Use Gage to review my recent work and find loose ends, including questions an agent \
+     asked that I never answered.",
+    "Use Gage to remind me of an important design decision I made recently, and why I \
+     made it.",
+    "Use Gage to find the last thing that went wrong in my work. What was the root cause, \
+     and how was it fixed?",
 ];
 
 #[derive(Debug, Default, PartialEq)]
