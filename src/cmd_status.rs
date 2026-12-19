@@ -58,20 +58,21 @@ pub fn run(client: &Client) -> Result<(), CliError> {
     println!("Site    {site}");
     println!("Claude  {}", claude_code(connection.as_ref()));
     println!("Run in background: {}", cmd_background::standing());
-    println!(
-        "History {}",
-        cmd_background::history_text(config.connect.since)
-    );
+    println!("History {}", history(&config));
     println!();
-    println!("Running");
     match processes {
+        // In line with the values above
+        Ok(processes) if processes.is_empty() => {
+            println!("Running There are no running collectors");
+        }
         Ok(processes) => {
+            println!("Running");
             let record = Record::load(&process::record_path());
             for line in process_lines(&processes, record.as_ref(), &site) {
                 println!("  {line}");
             }
         }
-        Err(e) => println!("  unknown: {e:#}"),
+        Err(e) => println!("Running\n  unknown: {e:#}"),
     }
     println!();
     let held: Option<HashMap<_, _>> = match held {
@@ -126,12 +127,17 @@ fn joined<T>(handle: ScopedJoinHandle<T>) -> T {
     handle.join().expect("a request should not panic")
 }
 
+/// How far back sessions are copied.
+fn history(config: &Config) -> String {
+    match config.connect.since {
+        None => "All sessions".to_string(),
+        since => cmd_background::history_text(since),
+    }
+}
+
 /// A line for each process. `record` is what the `run` of this Gage home
 /// said of itself, which may be one that has ended.
 fn process_lines(processes: &[Process], record: Option<&Record>, site: &str) -> Vec<String> {
-    if processes.is_empty() {
-        return vec!["nothing".to_string()];
-    }
     let widest = |text: fn(&Process) -> String| {
         let widths = processes.iter().map(|p| text(p).len());
         widths.max().unwrap_or(0)
@@ -499,6 +505,6 @@ mod tests {
         );
         record.pid = 6;
         assert!(lines(&record)[0].ends_with("server not known"));
-        assert_eq!(process_lines(&[], None, "box"), ["nothing"]);
+        assert!(process_lines(&[], None, "box").is_empty());
     }
 }
