@@ -5,17 +5,21 @@
 # The release is published only when every build succeeds.
 #
 # A manual run builds every target from the commit it is run on and publishes
-# the development build. One prerelease, tagged `dev`, holds it. Each run
+# the pre-release build, which is for trying a release on every platform
+# before it is made. One prerelease, tagged `pre`, holds it. Each run
 # replaces its files, so the releases page has one entry for all of them.
 # GitHub passes over a prerelease when it is asked for the latest release, so
 # connect.sh and `gage-connect status` do not see it. To build it from main:
 #
-#   just dev-release
+#   just pre-release
 #
 # To install it:
 #
-#   curl -fsSL https://gage.io/connect-dev.sh | sh
-#   powershell -ExecutionPolicy Bypass -c "irm https://gage.io/connect-dev.ps1 | iex"
+#   curl -fsSL https://gage.io/connect-pre.sh | sh
+#   powershell -ExecutionPolicy Bypass -c "irm https://gage.io/connect-pre.ps1 | iex"
+#
+# dev.yml builds the development build, for Linux alone, from each commit on
+# main.
 #
 # A pull request that changes this file builds every target and publishes
 # nothing.
@@ -64,13 +68,13 @@ jobs:
             exit 1
           fi
           # What the files are named for, and what the program reports. A
-          # development build reports the version of the last release, then
-          # the commit.
+          # pre-release build reports the version in Cargo.toml, then the
+          # commit.
           label="$version"
           reported="$version"
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            label=dev
-            reported="$version+dev.${GITHUB_SHA::7}"
+            label=pre
+            reported="$version+pre.${GITHUB_SHA::7}"
           fi
           {
             echo "version=$version"
@@ -128,7 +132,7 @@ jobs:
           rustup toolchain install
           rustup target add "$TARGET"
 
-      - name: Development version
+      - name: Pre-release version
         if: github.event_name == 'workflow_dispatch'
         run: echo "GAGE_DEV_VERSION=$REPORTED" >> "$GITHUB_ENV"
 
@@ -203,8 +207,8 @@ jobs:
             "${prerelease[@]}" \
             dist/*
 
-  dev:
-    name: dev
+  pre:
+    name: pre
     if: github.event_name == 'workflow_dispatch'
     needs: [version, build]
     runs-on: ubuntu-24.04
@@ -227,17 +231,17 @@ jobs:
           GH_REPO: ${{ github.repository }}
           REPORTED: ${{ needs.version.outputs.reported }}
         run: |
-          notes="The development build, $REPORTED. Each development build replaces the one before it. To install it: curl -fsSL https://gage.io/connect-dev.sh | sh"
-          if gh release view dev >/dev/null 2>&1; then
+          notes="The pre-release build, $REPORTED, for every platform. Each pre-release build replaces the one before it. To install it: curl -fsSL https://gage.io/connect-pre.sh | sh"
+          if gh release view pre >/dev/null 2>&1; then
             # Move the tag to this commit, then replace the files
-            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/dev" \
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/pre" \
               -f sha="$GITHUB_SHA" -F force=true >/dev/null
-            gh release upload dev --clobber dist/*
-            gh release edit dev --notes "$notes" --prerelease
+            gh release upload pre --clobber dist/*
+            gh release edit pre --notes "$notes" --prerelease
           else
-            gh release create dev \
+            gh release create pre \
               --target "$GITHUB_SHA" \
-              --title "Development build" \
+              --title "Pre-release build" \
               --notes "$notes" \
               --prerelease \
               --latest=false \

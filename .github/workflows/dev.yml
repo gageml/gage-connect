@@ -1,0 +1,105 @@
+# Build gage-connect for Linux from each commit on main and publish it as
+# the development build.
+#
+# One prerelease, tagged `dev`, holds the build. Each run replaces its files,
+# so the releases page has one entry for all of them. GitHub passes over a
+# prerelease when it is asked for the latest release, so connect.sh and
+# `gage-connect status` do not see it. To install it:
+#
+#   curl -fsSL https://gage.io/connect-dev.sh | sh
+#
+# release.yml builds the pre-release build, for every platform, on request.
+
+name: Dev
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+# A newer commit cancels the build of an older one
+concurrency:
+  group: dev
+  cancel-in-progress: true
+
+env:
+  BIN: gage-connect
+  TARGET: x86_64-unknown-linux-gnu
+
+jobs:
+  dev:
+    name: dev
+    # The oldest Ubuntu runner, so the binary runs with older versions of
+    # glibc
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Rust
+        # With no arguments, installs the toolchain rust-toolchain.toml names
+        run: rustup toolchain install
+
+      - name: Cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Version
+        # The version of the last release, then the commit
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          if [ -z "$version" ]; then
+            echo "::error::Could not read the version from Cargo.toml"
+            exit 1
+          fi
+          echo "GAGE_DEV_VERSION=$version+dev.${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+
+      - name: Test
+        run: cargo test --locked --workspace
+
+      - name: Build
+        run: cargo build --release --locked --workspace
+
+      - name: Run
+        run: |
+          reported="$("target/release/$BIN" --version)"
+          echo "$reported"
+          [ "$reported" = "$BIN $GAGE_DEV_VERSION" ]
+
+      - name: Package
+        run: |
+          name="$BIN-dev-$TARGET"
+          mkdir -p "dist/$name"
+          cp LICENSE.txt README.md "target/release/$BIN" target/release/gage-tray \
+            "dist/$name/"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+          rm -r "dist/$name"
+          (cd dist && sha256sum * > SHA256SUMS)
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          notes="The build of the latest commit on main, $GAGE_DEV_VERSION, for Linux on x86_64. It is replaced on each commit. To install it: curl -fsSL https://gage.io/connect-dev.sh | sh"
+          if gh release view dev >/dev/null 2>&1; then
+            # Move the tag to this commit, then replace the files
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/dev" \
+              -f sha="$GITHUB_SHA" -F force=true >/dev/null
+            gh release upload dev --clobber dist/*
+            gh release edit dev --notes "$notes" --prerelease
+          else
+            gh release create dev \
+              --target "$GITHUB_SHA" \
+              --title "Development build" \
+              --notes "$notes" \
+              --prerelease \
+              --latest=false \
+              dist/*
+          fi

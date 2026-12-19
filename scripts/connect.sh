@@ -12,8 +12,10 @@ set -eu
 
 RELEASES="${GAGE_RELEASES:-https://github.com/gageml/gage-connect/releases}"
 BIN="gage-connect"
-# Which build to install: `release` is the latest release, and `dev` is the
-# development build. gage-server serves this file with `dev` here at
+# Which build to install: `release` is the latest release, `pre` is the
+# pre-release build of every platform, and `dev` is the build of the latest
+# commit on main, for Linux on x86_64. gage-server serves this file with
+# `pre` here at https://gage.io/connect-pre.sh, and with `dev` at
 # https://gage.io/connect-dev.sh.
 CHANNEL="release"
 # The applet
@@ -65,13 +67,17 @@ sha256() {
 # In a function, so that a download of this script that is cut off runs nothing.
 main() {
     target="$(detect_target)"
-    if [ "$CHANNEL" = dev ]; then
-        # One release holds the development build, and each build replaces
-        # the one before it.
-        tag=dev
-    else
-        tag="$(latest_tag)"
-    fi
+    # One release holds the pre-release build, and another the development
+    # build. Each build replaces the one before it.
+    case "$CHANNEL" in
+        pre) tag=pre ;;
+        dev)
+            tag=dev
+            [ "$target" = x86_64-unknown-linux-gnu ] \
+                || err "the development build is for Linux on x86_64 alone"
+            ;;
+        *) tag="$(latest_tag)" ;;
+    esac
     name="$BIN-${tag#v}-$target"
     dir="${GAGE_INSTALL_DIR:-$HOME/.local/bin}"
     tmp="$(mktemp -d)"

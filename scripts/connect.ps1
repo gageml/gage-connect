@@ -9,9 +9,9 @@
 
 # In a function, so that a download of this script that is cut off runs nothing.
 function Install-GageConnect {
-    # Which build to install: `release` is the latest release, and `dev` is
-    # the development build. gage-server serves this file with `dev` here at
-    # https://gage.io/connect-dev.ps1.
+    # Which build to install: `release` is the latest release, and `pre` is
+    # the pre-release build. gage-server serves this file with `pre` here at
+    # https://gage.io/connect-pre.ps1.
     $channel = 'release'
     $ErrorActionPreference = 'Stop'
     # The progress bar of Windows PowerShell makes a download many times slower.
@@ -33,10 +33,10 @@ function Install-GageConnect {
         throw 'Gage Connect needs Windows 10 version 1803 or later'
     }
 
-    if ($channel -eq 'dev') {
-        # One release holds the development build, and each build replaces
+    if ($channel -eq 'pre') {
+        # One release holds the pre-release build, and each build replaces
         # the one before it.
-        $tag = 'dev'
+        $tag = 'pre'
     } else {
         # The tag of the latest release, from where its page redirects to. The
         # GitHub API would limit how many people on one network can install in

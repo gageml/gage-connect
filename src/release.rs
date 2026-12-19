@@ -6,8 +6,9 @@ use anyhow::{Context, anyhow};
 use ureq::Agent;
 use ureq::http::header;
 
-/// A development build is given its version when it is built: the version
-/// of the last release, then `+dev.` and the commit.
+/// A development build and a pre-release build are given their version
+/// when they are built: the version in `Cargo.toml`, then `+dev.` or
+/// `+pre.` and the commit.
 pub const INSTALLED: &str = match option_env!("GAGE_DEV_VERSION") {
     Some(version) => version,
     None => env!("CARGO_PKG_VERSION"),
@@ -15,6 +16,9 @@ pub const INSTALLED: &str = match option_env!("GAGE_DEV_VERSION") {
 
 /// What marks the version of a development build.
 const DEV: &str = "+dev.";
+
+/// What marks the version of a pre-release build.
+const PRE: &str = "+pre.";
 
 /// The page of the latest release, which redirects to that of its tag.
 /// GitHub passes over prereleases here. Its API has the same answer, and
@@ -60,6 +64,8 @@ pub fn describe(installed: &str, latest: &anyhow::Result<String>) -> String {
     };
     if installed.contains(DEV) {
         format!("{installed} (development build, latest release is {latest})")
+    } else if installed.contains(PRE) {
+        format!("{installed} (pre-release build, latest release is {latest})")
     } else if installed == latest {
         format!("{installed} (latest)")
     } else if order(installed) < order(latest) {
@@ -100,6 +106,10 @@ mod tests {
         assert_eq!(
             describe("0.2.1+dev.99024a5", "0.2.1"),
             "0.2.1+dev.99024a5 (development build, latest release is 0.2.1)"
+        );
+        assert_eq!(
+            describe("0.3.0+pre.99024a5", "0.2.1"),
+            "0.3.0+pre.99024a5 (pre-release build, latest release is 0.2.1)"
         );
         assert_eq!(
             super::describe("0.2.0", &Err(anyhow!("no answer"))),

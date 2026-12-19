@@ -22,8 +22,8 @@ build:
 release:
     cargo build --locked --workspace --release
 
-# Publish the development build of main for every platform
-dev-release:
+# Publish the pre-release build of main for every platform
+pre-release:
     gh workflow run release.yml --ref main
 
 # Run gage-connect (debug)
