@@ -1,8 +1,9 @@
 # Build gage-connect for each target and publish a GitHub release.
 #
-# To release: merge a pull request that changes the version in Cargo.toml,
-# gage-tray/Cargo.toml, and Cargo.lock, then push a tag named v<version> for the merged commit.
-# The release is published only when every build succeeds.
+# The version in Cargo.toml, gage-tray/Cargo.toml, and Cargo.lock is that of
+# the next release. To release: push a tag named v<version> for the commit on
+# main to release, then merge a pull request that raises the version to the
+# one after it. The release is published only when every build succeeds.
 #
 # A manual run builds every target from the commit it is run on and publishes
 # the pre-release build, which is for trying a release on every platform

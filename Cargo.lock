@@ -1098,7 +1098,7 @@ dependencies = [
 
 [[package]]
 name = "gage-connect"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "auto-launch",
@@ -1133,7 +1133,7 @@ dependencies = [
 
 [[package]]
 name = "gage-tray"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "chrono",
