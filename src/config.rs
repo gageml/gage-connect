@@ -64,6 +64,21 @@ impl ConnectConfig {
     }
 }
 
+/// Write `name` as the name of this site in the config at `path`, and leave
+/// the rest of the file as the user has it.
+pub fn save_site(path: &Path, name: &str) -> anyhow::Result<()> {
+    check_site(name).map_err(|reason| anyhow!(reason))?;
+    edit(path, |document| {
+        document
+            .entry("site")
+            .or_insert(Item::Table(Table::new()))
+            .as_table_like_mut()
+            .context("site is not a section")?
+            .insert("name", value(name));
+        Ok(())
+    })
+}
+
 /// Change the TOML file at `path` with `change`, which starts with an empty
 /// document when there is no file. What it does not touch stays as it is.
 pub fn edit(
@@ -167,6 +182,25 @@ mod tests {
         let config = Config::load(&path).unwrap();
         assert_eq!(config.connect, choices);
         assert_eq!(config.site().unwrap(), "work");
+    }
+
+    #[test]
+    fn a_saved_site_loads_back_and_leaves_the_rest_of_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("home/config.toml");
+        save_site(&path, "work").unwrap();
+        assert_eq!(Config::load(&path).unwrap().site().unwrap(), "work");
+
+        let rest = "# mine\n[connect]\nsources = [\"pi\"] # one\n";
+        fs::write(&path, format!("{rest}[site]\nname = \"work\"\n")).unwrap();
+        save_site(&path, "home").unwrap();
+        assert!(fs::read_to_string(&path).unwrap().starts_with(rest));
+        let config = Config::load(&path).unwrap();
+        assert_eq!(config.site().unwrap(), "home");
+        assert_eq!(config.connect.sources, Some(vec!["pi".to_string()]));
+
+        assert!(save_site(&path, " ").is_err());
+        assert_eq!(Config::load(&path).unwrap().site().unwrap(), "home");
     }
 
     #[test]
