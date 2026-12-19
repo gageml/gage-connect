@@ -13,6 +13,7 @@ mod browser_login;
 mod client;
 mod cmd_auth;
 mod cmd_background;
+mod cmd_config;
 mod cmd_delete;
 mod cmd_init;
 mod cmd_mcp;
@@ -103,6 +104,9 @@ enum Command {
         /// The sources, as named by status
         names: Vec<String>,
     },
+
+    /// Show or edit the Gage config
+    Config(cmd_config::ConfigArgs),
 
     /// Show what is set up, running, and copied
     ///
@@ -222,6 +226,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
         Command::Stop => cmd_background::stop(),
         Command::History { history } => cmd_background::history(*history),
         Command::Sources { names } => cmd_background::sources(names),
+        Command::Config(args) => cmd_config::run(args),
         Command::Uninstall { yes } => cmd_background::uninstall(*yes),
         Command::Installed => cmd_background::installed(&client),
         Command::Auth { command } => cmd_auth::run(command, &client),

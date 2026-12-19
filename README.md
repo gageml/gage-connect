@@ -41,6 +41,7 @@ On macOS the icon is in the menu bar. It is the application `Gage` in your own
 | `gage-connect stop`, `start`       | Stops Gage until the next login, starts it  |
 | `gage-connect history 30`        | Copies sessions of the last 30 days, or `all` |
 | `gage-connect sources claude pi` | Copies from these agents alone              |
+| `gage-connect config --site work` | Names this site                           |
 | `gage-connect uninstall`         | Removes Gage from this computer             |
 
 When you delete your data from Gage, copying pauses on each of your computers
