@@ -299,27 +299,33 @@ pub fn command_name() -> String {
 /// Say of Gage in the background whether it runs, for `status`.
 pub fn standing() -> String {
     if !service::is_available() {
-        return "not available on this system".to_string();
+        return "Not available".to_string();
     }
-    let applet = if applet::is_installed() {
-        format!(", with an icon in the {}", applet::PLACE)
-    } else {
-        String::new()
-    };
     let state = match service::state() {
         Ok(State::NotInstalled) => {
             return "Not installed (run gage-connect background)".to_string();
         }
-        Ok(State::Stopped) => "stopped until the next login",
-        Ok(State::Running) => "running",
-        Err(e) => return format!("unknown: {e:#}"),
+        Ok(State::Stopped) => "Stopped until next login",
+        Ok(State::Running) => "Running",
+        Err(e) => return format!("Unknown: {e:#}"),
     };
     let paused = match Control::load() {
-        Ok(control) if control.is_deleted => " (paused, since your data was deleted)",
+        Ok(control) if control.is_deleted => " (paused, data was deleted)",
         Ok(control) if control.is_paused => " (paused)",
         _ => "",
     };
-    format!("{state}{paused}{applet}")
+    format!("{state}{paused}")
+}
+
+/// Say where the icon of Gage is, for `status`.
+pub fn icon() -> &'static str {
+    if !applet::is_installed() {
+        "Not installed"
+    } else if cfg!(target_os = "macos") {
+        "Menu bar"
+    } else {
+        "System tray"
+    }
 }
 
 /// Start what is installed, as after it was stopped.
