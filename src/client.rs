@@ -55,6 +55,8 @@ impl Client {
         match response.status().as_u16() {
             200 => Ok(Some(response.body_mut().read_json()?)),
             401 => Ok(None),
+            // The user is who they say, and the server has disabled them.
+            403 => bail!("your account on {} is disabled", self.server),
             status => bail!("{url} answered {status}"),
         }
     }
@@ -155,6 +157,7 @@ mod tests {
         let login = |token: &str| {
             client.login(&Login::GitHub {
                 github_token: token.to_string(),
+                name: Some("box".to_string()),
             })
         };
         let logged_in = login(GITHUB_TOKEN).unwrap().unwrap();
@@ -162,6 +165,39 @@ mod tests {
         let status = client.status(Some(&logged_in.secret)).unwrap();
         assert_eq!(status.as_deref(), Some("octocat"));
         assert!(login("bad").unwrap().is_none());
+    }
+
+    #[test]
+    fn a_login_to_a_disabled_account_says_so() {
+        let server = FakeServer::start();
+        let client = server.client();
+        server.answer_all_with(Some(403));
+        let login = Login::GitHub {
+            github_token: GITHUB_TOKEN.to_string(),
+            name: None,
+        };
+        let error = client.login(&login).err().unwrap().to_string();
+        assert!(error.ends_with("is disabled"), "{error}");
+    }
+
+    #[test]
+    fn a_login_names_the_computer_when_it_has_a_name() {
+        let named = Login::GitHub {
+            github_token: "t".to_string(),
+            name: Some("box".to_string()),
+        };
+        let unnamed = Login::GitHub {
+            github_token: "t".to_string(),
+            name: None,
+        };
+        assert_eq!(
+            serde_json::to_string(&named).unwrap(),
+            r#"{"github_token":"t","name":"box"}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&unnamed).unwrap(),
+            r#"{"github_token":"t"}"#
+        );
     }
 
     #[test]

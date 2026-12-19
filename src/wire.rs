@@ -67,6 +67,10 @@ pub enum Login {
     GitHub {
         /// A token GitHub issued to Gage Connect for the user.
         github_token: String,
+        /// What this computer is called, which the server shows the user
+        /// beside the login. A server that does not know of it ignores it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
     },
     /// The code of an approval in a browser, and the verifier of the program
     /// that asked for it.
