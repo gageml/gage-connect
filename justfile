@@ -22,6 +22,10 @@ build:
 release:
     cargo build --locked --workspace --release
 
+# Publish the development build of main for every platform
+dev-release:
+    gh workflow run release.yml --ref main
+
 # Run gage-connect (debug)
 run *args:
     @cargo run --quiet --locked -- "$@"

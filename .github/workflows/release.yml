@@ -4,8 +4,21 @@
 # gage-tray/Cargo.toml, and Cargo.lock, then push a tag named v<version> for the merged commit.
 # The release is published only when every build succeeds.
 #
-# A manual run, or a pull request that changes this file, builds every
-# target and publishes nothing.
+# A manual run builds every target from the commit it is run on and publishes
+# the development build. One prerelease, tagged `dev`, holds it. Each run
+# replaces its files, so the releases page has one entry for all of them.
+# GitHub passes over a prerelease when it is asked for the latest release, so
+# connect.sh and `gage-connect status` do not see it. To build it from main:
+#
+#   just dev-release
+#
+# To install it:
+#
+#   curl -fsSL https://gage.io/connect-dev.sh | sh
+#   powershell -ExecutionPolicy Bypass -c "irm https://gage.io/connect-dev.ps1 | iex"
+#
+# A pull request that changes this file builds every target and publishes
+# nothing.
 
 name: Release
 
@@ -30,6 +43,8 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
+      label: ${{ steps.version.outputs.label }}
+      reported: ${{ steps.version.outputs.reported }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -48,7 +63,20 @@ jobs:
             echo "::error::gage-tray has another version than $version"
             exit 1
           fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+          # What the files are named for, and what the program reports. A
+          # development build reports the version of the last release, then
+          # the commit.
+          label="$version"
+          reported="$version"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            label=dev
+            reported="$version+dev.${GITHUB_SHA::7}"
+          fi
+          {
+            echo "version=$version"
+            echo "label=$label"
+            echo "reported=$reported"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Tag matches version
         if: github.event_name == 'push'
@@ -85,7 +113,8 @@ jobs:
       run:
         shell: bash
     env:
-      VERSION: ${{ needs.version.outputs.version }}
+      LABEL: ${{ needs.version.outputs.label }}
+      REPORTED: ${{ needs.version.outputs.reported }}
       TARGET: ${{ matrix.target }}
     steps:
       - name: Checkout
@@ -98,6 +127,10 @@ jobs:
         run: |
           rustup toolchain install
           rustup target add "$TARGET"
+
+      - name: Development version
+        if: github.event_name == 'workflow_dispatch'
+        run: echo "GAGE_DEV_VERSION=$REPORTED" >> "$GITHUB_ENV"
 
       - name: Test
         run: cargo test --locked --workspace --target "$TARGET"
@@ -112,11 +145,11 @@ jobs:
         run: |
           reported="$("target/$TARGET/release/$BIN" --version)"
           echo "$reported"
-          [ "$reported" = "$BIN $VERSION" ]
+          [ "$reported" = "$BIN $REPORTED" ]
 
       - name: Package
         run: |
-          name="$BIN-$VERSION-$TARGET"
+          name="$BIN-$LABEL-$TARGET"
           mkdir -p "dist/$name"
           cp LICENSE.txt README.md "dist/$name/"
           ending=
@@ -128,9 +161,11 @@ jobs:
       - name: Artifact
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ env.BIN }}-${{ env.VERSION }}-${{ matrix.target }}
+          name: ${{ env.BIN }}-${{ env.LABEL }}-${{ matrix.target }}
           path: dist/*.tar.gz
           if-no-files-found: error
+          # The release holds the files from here on
+          retention-days: 1
 
   release:
     name: release
@@ -167,3 +202,44 @@ jobs:
             --generate-notes \
             "${prerelease[@]}" \
             dist/*
+
+  dev:
+    name: dev
+    if: github.event_name == 'workflow_dispatch'
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Artifacts
+        uses: actions/download-artifact@v7
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum * > SHA256SUMS
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REPORTED: ${{ needs.version.outputs.reported }}
+        run: |
+          notes="The development build, $REPORTED. Each development build replaces the one before it. To install it: curl -fsSL https://gage.io/connect-dev.sh | sh"
+          if gh release view dev >/dev/null 2>&1; then
+            # Move the tag to this commit, then replace the files
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/dev" \
+              -f sha="$GITHUB_SHA" -F force=true >/dev/null
+            gh release upload dev --clobber dist/*
+            gh release edit dev --notes "$notes" --prerelease
+          else
+            gh release create dev \
+              --target "$GITHUB_SHA" \
+              --title "Development build" \
+              --notes "$notes" \
+              --prerelease \
+              --latest=false \
+              dist/*
+          fi
